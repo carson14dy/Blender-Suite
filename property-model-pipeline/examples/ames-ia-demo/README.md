@@ -11,5 +11,6 @@ asymmetric (4.3/12 | 2.5/12) roof + front cross-gable.
 * Uncertainty is dominated by where the main roof ends over the garage — one tape
   measurement of the garage width would cut the area σ roughly in half.
 
-`overview.jpg` evidence + fitted model · `plan.jpg` / `hero.jpg` Blender renders · `model.glb` metric glTF.
-Imagery © Esri, Maxar, Earthstar Geographics; footprints © OpenStreetMap contributors, Microsoft (ODbL).
+`model.glb` metric glTF (local frame, origin at the house). Renders and the evidence overlay are not shipped: they
+show aerial imagery of a private house.
+Footprints © OpenStreetMap contributors, Microsoft (ODbL); LiDAR USGS 3DEP (public domain).
