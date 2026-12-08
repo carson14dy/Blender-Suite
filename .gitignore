@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+
+# Node (anatomy checks, studio smoke test); anatomy keeps its own .gitignore too
+node_modules/
+
+# Tool output
+graphify-out/
+/virtual_homes/
+/vh/
+
+# House data and job output never belong in this public repo (CLAUDE.md, Privacy).
+# Job folders live in scratch outside the repo; these catch a job or render written here by mistake.
+/jobs/
+/job/
+/studio_site/
+/out/
+*.blend
+*.blend1
+*.las
+*.laz
+*.copc.laz
+*.tif
+*.tiff
+
+# Local settings and secrets
+.claude/settings.local.json
+.env
+.env.*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
