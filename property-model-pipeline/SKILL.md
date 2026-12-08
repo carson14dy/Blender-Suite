@@ -41,7 +41,7 @@ USGS LiDAR; no photos, no listing sites). Full procedure, gate table and client 
 `references/demo-runbook.md`. Job folders live in scratch, never in this repo.
 
 ```bash
-python3 scripts/demo_run.py new  JOB --address "<address>" --profile sioux-falls-sd   # profile: references/regions/
+python3 scripts/demo_run.py new  JOB --address "<address>" --profile city-st   # references/regions/city-st.json: write it first (references/regions/README.md)
 python3 scripts/demo_run.py run  JOB --site-dir STUDIO     # records, hazards, fetch, LiDAR, city LOD2, starting spec
 #   exits 3 at the one manual step: edit JOB/spec.json wings from the LiDAR plane table + JOB/overview.png (10-15 min)
 python3 scripts/demo_run.py run  JOB --site-dir STUDIO --from fit   # fit, drip edges, checks, build, diagrams, package, smoke test
@@ -147,7 +147,7 @@ Drone photo sets (ODM / COLMAP / RealityCapture / Polycam) give metric meshes on
 georeferencing: `pm.py align --pairs gcp.json` (≥ 3 point pairs, e.g. roof corners from the
 fitted model or surveyed GCPs) → 4×4 similarity transform + RMS. Then
 `scripts/blender/measure_mesh.py` measures any mesh in Blender. Generative image-to-3D
-(Meshy etc., the `image-to-3d` skills) is NOT metric: never report measurements from it
+(Meshy etc.; such tools are not part of this repo) is NOT metric: never report measurements from it
 without aligning and checking it against LiDAR or tape.
 
 ## Outputs

@@ -69,8 +69,8 @@ Record every endpoint, what it returned and what not to call in the job's `sourc
 ## Sioux Falls, SD (Minnehaha + Lincoln counties), checked 2026-11-25
 
 About 80 % of city parcels are in Minnehaha County and 20 % in Lincoln County (the south side). The city
-layers cover both counties; each county's assessor layers cover only that county. Profile:
-`references/regions/sioux-falls-sd.json`.
+layers cover both counties; each county's assessor layers cover only that county. Profile
+(not shipped; write it from this table): `references/regions/sioux-falls-sd.json`.
 
 | Data | Endpoint | Notes |
 |---|---|---|
@@ -151,7 +151,7 @@ Blocked or off-limits in Sioux Falls. Do not work around any of them:
 
 ## Billings, MT (Yellowstone County), checked 2026-11-21
 
-Profile: `references/regions/billings-mt.json`.
+Profile (not shipped; write it from this table): `references/regions/billings-mt.json`.
 
 | Data | Endpoint | Notes |
 |---|---|---|

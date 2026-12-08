@@ -14,8 +14,9 @@ This repository is public. These rules apply to every session and every agent wo
   and left alone: no browser User-Agent, no alternate host, no retry loop.
 - Every ArcGIS query names its fields. `outFields=*` is refused in code (`ValueError`); do not add a code path
   that sends it.
-- Region profiles (`property-model-pipeline/references/regions/*.json`) hold endpoints and field lists only.
-  Check one with `python3 -m propmodel.regions --check FILE` before use.
+- Region profiles (`property-model-pipeline/references/regions/*.json`; none ship with the repo, see that folder's
+  `README.md`) hold endpoints and field lists only. Check one with `python3 -m propmodel.regions --check FILE`
+  (run from `property-model-pipeline/`) before use.
 
 ## Privacy
 
@@ -64,8 +65,8 @@ This repository is public. These rules apply to every session and every agent wo
 
 ## Publishing the studio
 
-- Test every studio change under the strict-CSP server (`scripts/studio/smoke.py`, which runs
-  `scripts/studio/csp_server.py`) before every publish.
+- Test every studio change under the strict-CSP server (`property-model-pipeline/scripts/studio/smoke.py`, which
+  runs `property-model-pipeline/scripts/studio/csp_server.py`) before every publish.
 - Publish only from the complete site folder (`package_house.py --verify-site` passes), always to the existing
   studio URL, never as a new artifact. If a publish is refused because a file changed, read the named files,
   merge, and publish again.
