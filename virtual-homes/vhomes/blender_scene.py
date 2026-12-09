@@ -522,43 +522,38 @@ def setup_world(house):
     sun.rotation_euler = (-to_sun).to_track_quat("-Z", "Y").to_euler()
 
 
+def load_profile():
+    """The RTX PRO 6000 render profile, imported by path from property-model-pipeline (one copy, no duplicate)."""
+    import importlib.util
+    import os
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "property-model-pipeline", "scripts",
+                        "blender", "render_rtx6000.py")
+    spec = importlib.util.spec_from_file_location("render_rtx6000", os.path.normpath(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def setup_render(samples=64, device="auto", seed=0):
+    """Render profile for the rig photos: render_rtx6000.py's DATASET tier (these are photogrammetry / training
+    views: the caller's size and samples are kept; OptiX, adaptive sampling, OIDN on the GPU, AgX, 16-bit RGBA raw
+    PNG). device 'gpu' is OptiX only and exits 4 with no OptiX GPU; 'cpu' and 'auto' without a GPU are PREVIEWS
+    (the CPU rehearsal switch). Returns 'OPTIX' or 'CPU' (preview)."""
     sc = bpy.context.scene
-    sc.render.engine = "CYCLES"
+    prof = load_profile()
     sc.cycles.samples = samples
     sc.cycles.seed = seed
-    sc.cycles.use_denoising = True
-    try:
-        sc.cycles.denoiser = "OPENIMAGEDENOISE"
-    except Exception:
-        pass
     sc.cycles.max_bounces = 6
-    sc.render.image_settings.file_format = "PNG"
-    sc.render.image_settings.color_depth = "8"
-    try:
-        sc.view_settings.view_transform = "AgX"
-        sc.view_settings.look = "None"
-    except Exception:
-        pass
-    used = "CPU"
-    if device in ("auto", "gpu"):
-        prefs = bpy.context.preferences.addons["cycles"].preferences
-        for dt in ("OPTIX", "CUDA", "HIP", "METAL", "ONEAPI"):
-            try:
-                prefs.compute_device_type = dt
-                prefs.get_devices()
-                devs = [d for d in prefs.devices if d.type == dt]
-                if devs:
-                    for d in prefs.devices:
-                        d.use = d.type == dt
-                    sc.cycles.device = "GPU"
-                    used = dt
-                    break
-            except Exception:
-                continue
-    if used == "CPU":
+    sc.view_settings.view_transform = "AgX"
+    prof.apply_profile(bpy, sc, tier="dataset", samples=samples, set_output=False, allow_cpu=device != "gpu")
+    rb = prof.readback(bpy, sc)
+    if device == "cpu" or not rb["gpu_devices_active"]:
         sc.cycles.device = "CPU"
-    return used
+        return "CPU"
+    bad = prof.verify(rb, tier="dataset", samples=None)
+    if bad:
+        raise SystemExit("render profile did not read back: " + "; ".join(bad))
+    return "OPTIX"
 
 
 def build(house: dict, key: dict, blend_path: str | None = None) -> dict:

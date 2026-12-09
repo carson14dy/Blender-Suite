@@ -220,6 +220,29 @@ studio folder (every card row rebuilt from `report.json`, 15 MB per-file gate, p
 `scripts/studio/smoke.py --site STUDIO --house S --job JOB` tests it under the artifact's strict CSP
 (`csp_server.py`). Restore the complete folder before a publish with `scripts/studio/restore_site.md`.
 
+## Render profile (RTX PRO 6000)
+
+Every beauty render uses `scripts/blender/render_rtx6000.py` (Blender 4.2 or newer, tested on 5.3.0: run
+`blender --version` first).
+
+* Cycles on OptiX only: every OptiX device on, every CPU device off, persistent data on, auto tile off. No OptiX
+  GPU means exit 4; the CPU is never used (`RTX6000_ALLOW_CPU=1` or `--allow-cpu` is for rehearsals only).
+* 3840x2160 at 100%, adaptive sampling threshold 0.01, 1024 samples (2048 when the scene is heavy: shadow caustics
+  or an enclosed camera). OIDN with RGB_ALBEDO_NORMAL on the GPU, prefilter ACCURATE. Compositor on the GPU.
+* AgX with look "AgX - Medium High Contrast"; PNG 16-bit RGBA (`--post`: EXR half float and look None).
+  Viewport preview 128 samples with preview denoising.
+* Tiers: beauty (stills, turntable, hero images) sets 4K and 1024 samples; dataset (the 3DGRUT training views)
+  keeps its own size and samples and sets the rest. `render_demo.py` applies it after `setup_look`, so the 16-bit
+  RGBA PNG survives; `--device cpu` there is a labelled preview.
+* Exempt on purpose: measurement and check renders (flat emission ids, 1-sample check passes, synthetic sensors),
+  `build_model.py --render` QA renders (24 CPU samples), and the `render_thumbnail.py` CPU project-card preview.
+
+Standalone, on any .blend:
+```bash
+blender -b HOUSE.blend --python property-model-pipeline/scripts/blender/render_rtx6000.py -- [--heavy] [--post] [--animation]
+```
+Tests: `BLENDER=/path/to/blender BPY_PYTHON=/path/to/python python3 property-model-pipeline/scripts/blender/test_rtx6000/run_tests.py WORKDIR`.
+
 ## Rules
 
 * Never invent observations or σ to make a fit look good; a missing source is just missing.

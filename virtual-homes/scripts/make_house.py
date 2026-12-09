@@ -6,6 +6,10 @@
     python3 scripts/make_house.py --seed 1 --out vh --no-render                   # files only (no Cycles)
     python3 scripts/make_house.py --seed 1 --out vh --max-per-rig 3 --long-side 480 --samples 8   # smoke test
 
+Renders use the RTX PRO 6000 profile (property-model-pipeline/scripts/blender/render_rtx6000.py), DATASET tier: the rig
+photos are photogrammetry / training views, so size and samples stay yours. --device gpu is OptiX only (exit 4 with no
+OptiX GPU); --device cpu is a preview.
+
 Needs Python 3.13 with ``pip install bpy==5.3.0 numpy shapely pillow`` (or run the Blender stage under
 ``blender -b -P`` after installing shapely + pillow into Blender's Python). Output layout:
     <out>/house_NNN/{house.json, answer_key.json, cameras.json, scene.blend, render_log.json, renders/<rig>/*.png}
@@ -34,7 +38,8 @@ def main(argv=None):
     ap.add_argument("--out", default="virtual_homes")
     ap.add_argument("--long-side", type=int, default=None, help="long side of the output images in px (default: device full res)")
     ap.add_argument("--samples", type=int, default=128)
-    ap.add_argument("--device", default="auto", choices=["auto", "gpu", "cpu"])
+    ap.add_argument("--device", default="auto", choices=["auto", "gpu", "cpu"],
+                    help="gpu: OptiX only, exit 4 with no OptiX GPU; cpu: preview; auto: OptiX if present, else a CPU preview")
     ap.add_argument("--rigs", default="ground,roof,drone")
     ap.add_argument("--n-ground", type=int, default=40)
     ap.add_argument("--n-roof", type=int, default=60)
@@ -63,9 +68,8 @@ def main(argv=None):
     from vhomes import blender_scene, render  # needs bpy
     built = blender_scene.build(house, key)
     used = blender_scene.setup_render(a.samples, a.device, seed=sp["seed"])
-    print(f"render device: {used}", flush=True)
-    if a.device == "gpu" and used == "CPU":
-        raise SystemExit("--device gpu was asked for but Cycles found no GPU; stopping instead of rendering on CPU")
+    print(f"render device: {used}" + (" (PREVIEW: no OptiX GPU used; --device gpu stops with exit 4 instead)"
+                                        if used == "CPU" else " (render_rtx6000.py dataset tier)"), flush=True)
     render.add_rig_cameras(cams)
     if not a.no_blend:
         import bpy

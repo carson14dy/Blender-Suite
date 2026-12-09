@@ -6,6 +6,9 @@ Runs three ways:
   python build_model.py ...            (with the `bpy` pip module)
   via Blender MCP: scripts/blender/send_to_mcp.py prepends `PM_ARGS = [...]` to this file.
 
+Render profile: --render makes QA renders (plan.png, hero.png, transparent model overlays on photos) at 24 CPU samples
+to check the fit; they are measurement checks, not final renders, so render_rtx6000.py is not used here.
+
 Only bpy / bmesh / mathutils / json are used, so it runs on any Blender >= 3.6 (tested 5.x).
 Scene unit = metre, 1 Blender unit = 1 m, X = East, Y = North, Z = Up (site-local ENU),
 so measurements taken in Blender (MeasureIt, N-panel) are real-world values.

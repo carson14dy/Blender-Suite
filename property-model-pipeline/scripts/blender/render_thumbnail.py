@@ -10,6 +10,8 @@ With --terrain the LiDAR terrain stays and so does the hardscape that meets the 
 (concrete, street, rock beds), curbs, retaining walls, piers, landscape steps and paths (Site objects
 tagged by add_site.py's "site_kind"), so a garage opens onto its driveway. The crop follows the house alone.
 The blend is not saved back.
+Render profile: exempt on purpose. This is a small CPU preview for a project card (1600x1200, cropped, JPG), not a
+final render, so it does not use render_rtx6000.py; final beauty renders do.
 """
 import argparse, math, sys
 import bpy

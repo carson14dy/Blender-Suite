@@ -103,7 +103,7 @@ Past effort that belongs here:
 | S7 roof diagrams (CPU) | < 1 min | 0 |
 | S8-S9 export, package, PDF, CSP smoke test, publish v1 | 7-9 min | 0 |
 | **Report + studio page + PDF live** | **40-50 min** (65 with a hard roof) | **0** |
-| S10 GPU box: bundle, env reuse, 3 stills at 4K, 240-frame 1080p turntable, ~200 training views, encode | 12-15 min | ~22 |
+| S10 GPU box: bundle, env reuse, 3 stills at 4K (1024 samples), 240-frame turntable (1080p measured at 64 samples; see "Measured so far", re-measure at 1024), ~200 training views, encode | 12-15 min at 1080p | ~22 |
 | S10 3DGRUT splat: train (15k-30k iterations), export, compress | 12-25 min | ~20-40 |
 | S11 Topaz 2160p upscale of the 10 s turntable (runs while the splat trains) | 5-15 min | unknown until the first run |
 | S12 media publish v2 | 5 min | 0 |
@@ -361,14 +361,23 @@ python3 $T/scripts/render_bundle.py $J --out $J/out/render_bundle.zip
   stage in `logs/<id>.status`; `DONE.marker` or `FAIL.marker` at the end (`SPLAT_SKIPPED` when only the splat
   failed). `DRY_RUN=1` writes the plan and markers without GPU work.
 * `render_demo.py BLEND OUTDIR --job render_job.json [--device gpu|cpu] [--only stills,turntable,train] [--dry-run]`
-  renders with Cycles:
+  renders with Cycles under the RTX PRO 6000 profile (`scripts/blender/render_rtx6000.py`: OptiX only, persistent
+  data, no auto tile, adaptive sampling 0.01, OIDN RGB_ALBEDO_NORMAL on the GPU with ACCURATE prefilter, GPU
+  compositor, AgX "AgX - Medium High Contrast", PNG 16-bit RGBA; Blender 4.2 or newer, tested on 5.3.0; run
+  `blender --version` first):
   * stills `hero_street` (eye height 1.7 m from the front side), `aerial_34`, `top_down` (orthographic, north
-    up), 3840x2160, PNG + JPG;
-  * turntable: 240 frames at 24 fps, 1920x1080, constant sun; encoded H.264 crf 18 yuv420p;
-  * training set: ~200 pinhole views at 1440 px (ground ring, aerial orbit at two heights, nadir grid, 20
-    held out) with `cameras.json` and the COLMAP dataset.
-* Out: stills, `turntable_1080p.mp4`, `splat.ply` and the compressed web file, `timings.json`, markers.
-* CPU fallback (no box): `render_demo.py ... --device cpu --only stills`.
+    up), 3840x2160, 1024 samples, PNG 16-bit RGBA + JPG (beauty tier);
+  * turntable: 240 frames at 24 fps, 3840x2160, 1024 samples, constant sun; encoded H.264 crf 18 yuv420p (beauty
+    tier). Length and size are a cost decision: estimate from the measured still time (`timings.json`) before
+    rendering it; `TT_SIZE=1920x1080` or fewer frames in `render_job.json` for a cheaper run. The studio page
+    only publishes `turntable_1080p.mp4`, so a 4K turntable is a download link (or encode a 1080p copy);
+  * training set: ~200 pinhole views at 1440 px, 96 samples (dataset tier: its own size and samples, the rest
+    of the profile) with `cameras.json` and the COLMAP dataset (16-bit RGBA PNGs).
+  * `--device gpu` exits 4 with no OptiX GPU and never falls back to the CPU.
+* Out: stills, `turntable_<H>p.mp4` (`turntable_2160p.mp4` at 4K), `splat.ply` and the compressed web file,
+  `timings.json`, markers.
+* CPU fallback (no box): `render_demo.py ... --device cpu --only stills --max-size 960 --samples 64` is a PREVIEW
+  (`timings.json` says "CPU (preview)"), never a final render.
 * Gate G10.
 
 ### S11 Topaz 4K (5-15 min)

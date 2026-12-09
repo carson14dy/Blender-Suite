@@ -31,10 +31,10 @@ import numpy as np
 EYE_HEIGHT = 1.7
 
 DEFAULTS = {
-    "stills": {"size": [3840, 2160], "samples": 192, "hero_swing_deg": 18.0, "hero_hfov_deg": 58.0,
+    "stills": {"size": [3840, 2160], "samples": 1024, "hero_swing_deg": 18.0, "hero_hfov_deg": 58.0,
                "aerial_swing_deg": 38.0, "aerial_elev_deg": 34.0, "aerial_hfov_deg": 42.0, "top_margin": 1.45,
                "fill": 0.78},
-    "turntable": {"frames": 240, "fps": 24, "size": [1920, 1080], "samples": 64, "elev_deg": 22.0, "hfov_deg": 42.0,
+    "turntable": {"frames": 240, "fps": 24, "size": [3840, 2160], "samples": 1024, "elev_deg": 22.0, "hfov_deg": 42.0,
                   "fill": 0.80},
     "train": {"long_side": 1440, "aspect": 1.5, "samples": 96, "hfov_deg": 62.0, "n_ground": 48, "n_orbit": 72,
               "orbit_elev_deg": [28.0, 55.0], "n_nadir": 60, "n_holdout": 20, "fill": 0.80, "nadir_overlap": 0.70},

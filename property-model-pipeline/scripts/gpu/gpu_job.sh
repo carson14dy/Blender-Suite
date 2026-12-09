@@ -14,7 +14,7 @@
 #   PUT_RESULTS  presigned PUT URL for results.zip
 #   PUT_JSON     optional file {"turntable.mp4": URL, "hero_street.jpg": URL, ..., "results.zip": URL}
 #   PUT_HEADERS  optional extra headers for every PUT, '|'-separated, copied from media_upload's curl
-#   SKIP_SPLAT=1 renders only (no 3DGRUT); TT_SIZE=1280x720 (default: render_job.json, 1920x1080)
+#   SKIP_SPLAT=1 renders only (no 3DGRUT); TT_SIZE=1280x720 (default: render_job.json, 3840x2160)
 #   DRY_RUN=1    print the plan and write status lines and markers, no downloads, renders or uploads;
 #                DRY_FAIL=<stage> simulates that stage failing (tests: FAIL and SPLAT_SKIPPED paths)
 #   Also: RL_ROOT (/workspace/rl), DEVICE (gpu|cpu), MIN_PSNR (28), SPLAT_ITERS (15000), SPLAT_CONFIG
@@ -66,7 +66,7 @@ if [[ "$ID" =~ ^[0-9]+[-_][a-z] ]]; then
   echo "gpu_job: '$ID' looks like a house number and street; use a neutral id" >&2; exit 2
 fi
 if [ -n "${TT_SIZE:-}" ] && ! [[ "$TT_SIZE" =~ ^[0-9]{3,4}x[0-9]{3,4}$ ]]; then
-  echo "gpu_job: TT_SIZE must look like 1920x1080" >&2; exit 2
+  echo "gpu_job: TT_SIZE must look like 1920x1080 or 3840x2160" >&2; exit 2
 fi
 [ "${DEVICE:-gpu}" = gpu ] || [ "${DEVICE:-gpu}" = cpu ] || { echo "gpu_job: DEVICE is gpu or cpu" >&2; exit 2; }
 
