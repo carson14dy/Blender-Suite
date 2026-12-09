@@ -4,6 +4,7 @@ counts, one small CPU frame + a pose check against a rendered marker (bpy only),
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -52,8 +53,10 @@ def test_counts_and_sizes():
     assert {c["split"] for c in p["holdout"]} == {"holdout"}
     k = p["stills"][0]["intrinsics"]
     assert (k["width"], k["height"]) == (3840, 2160)
-    assert (p["turntable"][0]["intrinsics"]["width"], p["turntable"][0]["intrinsics"]["height"]) == (1920, 1080)
+    assert (p["turntable"][0]["intrinsics"]["width"], p["turntable"][0]["intrinsics"]["height"]) == (3840, 2160)
     assert max(p["train"][0]["intrinsics"]["width"], p["train"][0]["intrinsics"]["height"]) == 1440
+    assert p["config"]["stills"]["samples"] == 1024 and p["config"]["turntable"]["samples"] == 1024
+    assert p["config"]["train"]["samples"] == 96                              # train stays as it was
     small = _plan(scale=64)
     assert max(small["stills"][0]["intrinsics"]["width"], small["stills"][0]["intrinsics"]["height"]) == 64
 
@@ -134,12 +137,23 @@ def test_dry_run_frame_counts_from_job(tmp_path):
     plan = json.load(open(out / "plan.json"))
     assert plan["counts"] == {"stills": 3, "turntable": 240, "train": 180, "holdout": 20}
     assert plan["sizes"]["turntable"] == [1280, 720] and plan["sizes"]["stills"] == [3840, 2160]
+    assert plan["samples"] == {"stills": 1024, "turntable": 1024, "train": 96}
+    assert plan["preview"] is False and "dataset" in plan["profile"]
     assert plan["fps"] == 24 and plan["encode"][-1].endswith("turntable_720p.mp4")
     cams = json.load(open(out / "cameras.json"))["cameras"]
     assert len(cams) == 443
     assert sum(c["image"].startswith("train/colmap/images/") and "/holdout/" not in c["image"] for c in cams) == 180
     assert sum(c["image"].startswith("train/colmap/images/holdout/") for c in cams) == 20
     assert not (out / "stills").exists() and not (out / "timings.json").exists()     # nothing rendered
+
+
+def test_dry_run_turntable_defaults_to_4k(tmp_path):
+    out = tmp_path / "o4"
+    r = subprocess.run([sys.executable, RENDER, "x.blend", str(out), "--job", _job_file(tmp_path), "--dry-run",
+                        "--plan-from-job"], capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    plan = json.load(open(out / "plan.json"))
+    assert plan["sizes"]["turntable"] == [3840, 2160] and plan["encode"][-1].endswith("turntable_2160p.mp4")
 
 
 def test_dry_run_counts_follow_the_job(tmp_path):
@@ -212,13 +226,82 @@ def test_one_64px_cpu_frame_and_resume(tmp_path, tiny_blend):
     im = Image.open(out / "stills" / "hero_street.png")
     assert im.size[0] == 64 and (out / "stills" / "hero_street.jpg").exists()
     t = json.load(open(out / "timings.json"))
-    assert t["device"] == "CPU" and t["sets"]["stills"]["rendered"] == 1 and not t["black_frames"]
+    assert t["device"] == "CPU (preview)" and t["sets"]["stills"]["rendered"] == 1 and not t["black_frames"]
     plan = json.load(open(out / "plan.json"))
     assert plan["source"].startswith("blend") and plan["ground_model"]["kind"] == "terrain ray-cast"
     r2 = subprocess.run(cmd, capture_output=True, text=True, timeout=600)            # resume: nothing re-rendered
     assert r2.returncode == 0
     assert json.load(open(out / "timings.json"))["sets"]["stills"] == {"frames": 1, "rendered": 0, "skipped": 1,
-                                                                       "seconds": 0.0}
+                                                                       "seconds": 0.0, "tier": "beauty", "samples": 2}
+
+
+def _png_header(path):
+    """(width, height, bit depth, colour type) from the PNG IHDR."""
+    import struct
+    with open(path, "rb") as f:
+        head = f.read(26)
+    return struct.unpack(">IIBB", head[16:26])
+
+
+@pytest.mark.skipif(not HAVE_BPY, reason="bpy not installed")
+def test_stills_and_turntable_use_the_beauty_tier_train_the_dataset_tier(tmp_path, tiny_blend):
+    """16-bit RGBA PNGs (the profile is applied after setup_look's 8-bit PNG), 1024 samples unless --samples, the
+    train views keep their own samples; the CPU run is labelled a preview. (--samples 2 keeps it fast.)"""
+    job = _job_file(tmp_path, front_az=180.0)
+    out = tmp_path / "tier"
+    base = [sys.executable, RENDER, tiny_blend, str(out), "--job", job, "--device", "cpu", "--max-size", "64",
+            "--limit", "1"]
+    r = subprocess.run(base + ["--samples", "2", "--only", "stills,turntable,train"], capture_output=True, text=True,
+                       timeout=900)
+    assert r.returncode == 0, r.stderr[-2000:]
+    t = json.load(open(out / "timings.json"))
+    assert t["device"] == "CPU (preview)" and t["preview"] is True and t["profile"] == "rtx6000/1"
+    assert t["sets"]["stills"]["tier"] == "beauty" and t["sets"]["turntable"]["tier"] == "beauty"
+    assert t["sets"]["train"]["tier"] == "dataset" and t["sets"]["train"]["samples"] == 2     # --samples overrides all
+    frames = [out / "stills" / "hero_street.png", next((out / "turntable" / "frames").glob("tt_*.png")),
+              next((out / "train" / "colmap" / "images").glob("*/*.png"))]
+    for f in frames:
+        w, h, depth, ctype = _png_header(f)
+        assert (depth, ctype) == (16, 6), f"{f.name}: bit depth {depth}, colour type {ctype} (want 16-bit RGBA)"
+        assert max(w, h) == 64                                  # --max-size, the caller's size, not forced to 4K
+    assert (out / "stills" / "hero_street.jpg").exists()        # JPG made from the 16-bit RGBA PNG
+    from PIL import Image
+    assert Image.open(out / "stills" / "hero_street.jpg").mode == "RGB"
+    assert t["frames"][0]["mean_luma"] is not None and 0.02 < t["frames"][0]["mean_luma"] < 1.0
+    plan = json.load(open(out / "plan.json"))
+    assert plan["samples"] == {"stills": 2, "turntable": 2, "train": 2} and plan["preview"] is True
+
+
+@pytest.mark.skipif(not HAVE_BPY, reason="bpy not installed")
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_ffmpeg_encodes_16bit_rgba_frames(tmp_path, tiny_blend):
+    job = _job_file(tmp_path, front_az=180.0)
+    out = tmp_path / "enc"
+    r = subprocess.run([sys.executable, RENDER, tiny_blend, str(out), "--job", job, "--device", "cpu", "--max-size",
+                        "64", "--samples", "2", "--only", "turntable", "--limit", "1"], capture_output=True, text=True,
+                       timeout=600)
+    assert r.returncode == 0, r.stderr[-2000:]
+    frames = out / "turntable" / "frames"
+    first = sorted(frames.glob("tt_*.png"))[0]
+    for i in range(1, 7):                                       # tt_0001.. (the encode pattern is tt_%04d.png)
+        if first.name != f"tt_{i:04d}.png":
+            shutil.copy(first, frames / f"tt_{i:04d}.png")
+    cmd = json.load(open(out / "plan.json"))["encode"]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stderr[-1500:]
+    mp4 = [p for p in out.glob("turntable_*p.mp4")]
+    assert len(mp4) == 1 and mp4[0].stat().st_size > 0
+
+
+@pytest.mark.skipif(not HAVE_BPY, reason="bpy not installed")
+def test_device_gpu_with_no_optix_gpu_exits_4(tmp_path, tiny_blend):
+    out = tmp_path / "g"
+    env = {k: v for k, v in os.environ.items() if k != "RTX6000_ALLOW_CPU"}
+    r = subprocess.run([sys.executable, RENDER, tiny_blend, str(out), "--job", _job_file(tmp_path), "--device", "gpu",
+                        "--max-size", "64", "--samples", "2", "--only", "stills", "--limit", "1"],
+                       capture_output=True, text=True, timeout=600, env=env)
+    assert r.returncode == 4, (r.returncode, r.stderr[-1500:])
+    assert not (out / "stills").exists()                        # stopped before any frame; never fell back to the CPU
 
 
 @pytest.mark.skipif(not HAVE_BPY, reason="bpy not installed")
@@ -326,3 +409,31 @@ def test_bundle_scrubs_text_objects_and_names_in_the_blend(tmp_path, tiny_blend)
     pack = json.load(open(j / "out" / "render_bundle.json"))["pack"]
     assert pack["packed"] and pack["fonts_to_mesh"] >= 1 and pack["texts_removed"] >= 1
     assert pack["renamed"] >= 2 and pack["props_dropped"] >= 1        # object + material names, the scene note
+
+
+@pytest.mark.skipif(not HAVE_BPY, reason="bpy not installed")
+def test_set_profile_defaults_in_process():
+    """Without --samples the plan's own numbers reach Cycles: 1024 on the beauty tier (4K), 96 on the dataset tier
+    (the view size untouched), 16-bit RGBA PNG on both, CPU rehearsal only with --device cpu."""
+    import bpy
+    spec = importlib.util.spec_from_file_location("render_demo_under_test", RENDER)
+    rdm = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rdm)
+    prof = rdm.load_profile()
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    sc = bpy.context.scene
+    sc.render.image_settings.file_format, sc.render.image_settings.color_depth = "PNG", "8"      # setup_look's 8-bit
+    cfg = RD.merged({})
+    tier, rb, bad = rdm.apply_set_profile(bpy, sc, "stills", cfg["stills"]["samples"], "cpu", prof)
+    assert tier == "beauty" and bad == []
+    assert rb["samples"] == 1024 and rb["resolution"] == [3840, 2160] and rb["resolution_percentage"] == 100
+    assert (rb["file_format"], rb["color_depth"], rb["color_mode"]) == ("PNG", "16", "RGBA")
+    assert rb["look"] == "AgX - Medium High Contrast" and rb["denoising_input_passes"] == "RGB_ALBEDO_NORMAL"
+    sc.render.resolution_x, sc.render.resolution_y = 1440, 960
+    tier, rb, bad = rdm.apply_set_profile(bpy, sc, "train", cfg["train"]["samples"], "cpu", prof)
+    assert tier == "dataset" and bad == [] and rb["samples"] == 96 and rb["resolution"] == [1440, 960]
+    assert (rb["file_format"], rb["color_depth"], rb["color_mode"]) == ("PNG", "16", "RGBA")
+    assert rdm.device_label(rb, "cpu") == "CPU (preview)"
+    with pytest.raises(SystemExit) as e:                       # --device gpu with no OptiX GPU
+        rdm.apply_set_profile(bpy, sc, "stills", 1024, "gpu", prof)
+    assert e.value.code == 4

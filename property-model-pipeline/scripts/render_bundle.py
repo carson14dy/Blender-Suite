@@ -323,7 +323,7 @@ def main(argv=None):
     ap.add_argument("--blend")
     ap.add_argument("--no-pack", action="store_true")
     ap.add_argument("--extra", action="append", help="another file to include (refused from JOB/data/)")
-    ap.add_argument("--tt-size", help="turntable size WxH (default 1920x1080)")
+    ap.add_argument("--tt-size", help="turntable size WxH (default 3840x2160)")
     ap.add_argument("--seed-points", type=int, default=40000)
     a = ap.parse_args(argv)
     out = a.out or os.path.join(a.job, "out", "render_bundle.zip")
