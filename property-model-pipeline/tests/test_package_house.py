@@ -162,6 +162,19 @@ def test_detail_json_values_and_reserved_keys():
         P.detail_json(synthetic_report(), "Test House", {"verified": {}})
 
 
+def test_detail_json_unmeasured_lines_are_null_not_zero():
+    r = synthetic_report()
+    del r["measurements_si"]["edge.valley"]
+    del r["measurements_si"]["edge.rake"]
+    r["facets"][0].pop("area_m2")
+    d = P.detail_json(r, "Test House", waste=12)
+    assert d["verified"]["valleyM"] is None and d["verified"]["rakeM"] is None and d["verified"]["dripEdgeM"] is None
+    # A measured 0 stays 0; only a line report.json does not have is null.
+    assert d["verified"]["hipM"] == 0.0 and d["verified"]["eaveM"] == 30.48
+    assert d["facets"][0]["areaM2"] is None and d["facets"][0]["areaFt2"] is None
+    assert d["facets"][1]["areaM2"] == 60.0
+
+
 # ------------------------------------------------------------------------------------------------ packaging
 
 def test_package_house_end_to_end(tmp_path):
