@@ -259,9 +259,17 @@ def halfplane(a, b, c, bounds):
         if (fp < 0) != (fq < 0) and fp != fq:
             t = fp / (fp - fq)
             out.append((p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])))
-    if len(out) < 3:
+    # a cut through a box corner yields that corner twice, the copies ~1e-15 apart; GEOS can then intersect the
+    # polygon with another wrongly (it kept 6 % of a hip wing's side slope), so near-duplicates are dropped
+    ded = []
+    for p in out:
+        if not ded or math.hypot(p[0] - ded[-1][0], p[1] - ded[-1][1]) > 1e-9:
+            ded.append(p)
+    if len(ded) > 1 and math.hypot(ded[0][0] - ded[-1][0], ded[0][1] - ded[-1][1]) <= 1e-9:
+        ded.pop()
+    if len(ded) < 3:
         return Polygon()
-    return Polygon(out)
+    return Polygon(ded)
 
 
 def _polys(g):
@@ -277,8 +285,35 @@ def _polys(g):
     return []
 
 
+def _drop_slits(p):
+    """Remove zero-width slits from a polygon's rings: a vertex where the ring runs out and straight back (the turn is
+    ~180 deg). GEOS set operations can leave one where two cut pieces met along a shared line (e.g. the two side slopes
+    of a lower hip wing on either side of its ridge). The polygon is returned unchanged when it has none."""
+    def ring(coords):
+        pts = [tuple(c[:2]) for c in coords[:-1]]
+        changed, again = False, True
+        while again and len(pts) > 3:
+            again = False
+            n = len(pts)
+            for i in range(n):
+                a, b, c = pts[i - 1], pts[i], pts[(i + 1) % n]
+                ux, uy, vx, vy = b[0] - a[0], b[1] - a[1], c[0] - b[0], c[1] - b[1]
+                lu, lv = math.hypot(ux, uy), math.hypot(vx, vy)
+                if lu < 1e-9 or lv < 1e-9 or (abs(ux * vy - uy * vx) <= 1e-9 * lu * lv and ux * vx + uy * vy < 0):
+                    del pts[i]
+                    changed = again = True
+                    break
+        return pts, changed
+    ext, ch = ring(p.exterior.coords)
+    holes = [ring(h.coords) for h in p.interiors]
+    if not ch and not any(c for _, c in holes):
+        return p
+    q = Polygon(ext, [h for h, _ in holes if len(h) >= 3])
+    return q if q.is_valid else p
+
+
 def _clean(g, min_area=1e-6):
-    ps = [p for p in _polys(g) if p.area > min_area]
+    ps = [_drop_slits(p) for p in _polys(g) if p.area > min_area]
     if not ps:
         return Polygon()
     return unary_union(ps) if len(ps) > 1 else ps[0]
@@ -575,6 +610,24 @@ def _enclosed_pockets(vis, reg, solids):
     return _clean(pockets)
 
 
+def _safe_union(geoms):
+    """``unary_union`` that never drops a piece. GEOS (seen with 3.13 and 3.14) can return only one of two polygons
+    whose shared edge has end vertices ~1e-15 m apart, e.g. the two halves of a roof hidden under another wing's gable
+    in an L or T plan; its difference / intersection of the same pair are wrong the same way (they report the pieces as
+    overlapping), so they cannot check the result. It can also leave two pieces that share such an edge unmerged (a
+    MultiPolygon touching along a line), which later cuts leave as a zero-width spike in a facet. The union on a 1e-9 m
+    grid is robust: when its area disagrees with the plain union or it has fewer pieces, the grid result is used
+    (otherwise the plain, unsnapped result is kept bit for bit)."""
+    geoms = [g for g in geoms if g is not None and not g.is_empty]
+    if not geoms:
+        return Polygon()
+    u = unary_union(geoms)
+    g = shapely.union_all(geoms, grid_size=1e-9)
+    if abs(u.area - g.area) <= 1e-9 * max(1.0, g.area) and len(_polys(g)) >= len(_polys(u)):
+        return u
+    return g
+
+
 def build(wings: List[Wing], wall_step=0.02, ground=None, levels=None) -> BuildingModel:
     """Build the exact model. ``levels(key, pts, outward, bottom) -> (grade_z, siding_from_z)`` (per wall
     "WING:side", sample points [n, 2] along it, outward unit normal, wall bottom z; NaN = unknown grade /
@@ -609,7 +662,7 @@ def build(wings: List[Wing], wall_step=0.02, ground=None, levels=None) -> Buildi
                     hide_parts.append(greg.intersection(hp))
                 if not hide_parts:
                     continue
-                hide = unary_union(hide_parts)
+                hide = _safe_union(hide_parts)
                 # exception: lower roof under a taller wing's overhang is kept: inside its own walls, and outside them
                 # where the taller roof clears it everywhere (it runs in under the overhang, the roofs never meet)
                 keep = wall_polys[W.id].difference(wall_polys[V.id])
@@ -627,7 +680,7 @@ def build(wings: List[Wing], wall_step=0.02, ground=None, levels=None) -> Buildi
             # roofing, hidden from above; openings of the wing's own outline and other wings' walls stay open
             pockets = _enclosed_pockets(vis, reg, [wall_polys[V.id] for V in wings if V.id != W.id])
             if not pockets.is_empty:
-                vis = _clean(unary_union([vis, pockets]))
+                vis = _clean(_safe_union([vis, pockets]))
                 under = unary_union([under, pockets])
             if not vis.is_empty:
                 raw.append((W.id, plane, vis, under.area > 1e-4))
@@ -638,7 +691,7 @@ def build(wings: List[Wing], wall_step=0.02, ground=None, levels=None) -> Buildi
         for m in merged:
             touch = m["poly"].buffer(EDGE_TOL).intersection(poly.buffer(EDGE_TOL))
             if not touch.is_empty and (same_plane(m["plane"], plane, tol=1e-6) or near_plane(m["plane"], plane, touch)):
-                m["poly"] = _clean(unary_union([m["poly"], poly]).buffer(0))
+                m["poly"] = _clean(_safe_union([m["poly"], poly]).buffer(0))
                 if wid not in m["wings"]:
                     m["wings"].append(wid)
                 m["hid"] = m["hid"] or hid

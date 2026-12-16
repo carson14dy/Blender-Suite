@@ -12,6 +12,7 @@ import sys
 
 import numpy as np
 from shapely.geometry import Point, Polygon
+from shapely.ops import unary_union
 
 _PMP = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
                     "property-model-pipeline")
@@ -72,6 +73,18 @@ def _place_points(rng, poly, n, min_sep, accept, existing, tries=4000):
             continue
         out.append(p)
     return out
+
+
+def front_extent(wings, origin, direction, walls=False) -> float:
+    """How far the roof outline (``walls``: the wall footprint) reaches from ``origin`` along plan ``direction``."""
+    d = np.asarray(direction, float)[:2]
+    o = np.asarray(origin, float)[:2]
+    pts = []
+    for w in wings:
+        w = w if isinstance(w, rg.Wing) else rg.Wing(**w)
+        poly = w.wall_polygon() if walls else w.roof_outline()
+        pts += [c for g in rg._polys(poly) for c in g.exterior.coords]
+    return float(max(np.dot(np.asarray(c[:2]) - o, d) for c in pts))
 
 
 def build_house(spec: dict) -> dict:
@@ -148,22 +161,34 @@ def build_house(spec: dict) -> dict:
 
     ridge_vents = []
     if det.get("ridge_vent"):
-        cut = w0["rake_overhang"] + 0.15          # the vent stops 6 in short of each gable wall
+        single = len(spec["wings"]) == 1 and w0["type"] == "gable"
+        walls_poly = unary_union([Polygon(r) for r in footprint])
+
+        def end_cut(p):
+            # the vent stops 6 in short of a gable wall (a ridge end out over the rake) or of a hip / valley meeting
+            if single:
+                return w0["rake_overhang"] + 0.15
+            return walls_poly.distance(Point(p[:2])) + 0.15
         for ed in model.edges:
             if ed.kind != "ridge":
                 continue
             p0, p1 = np.array(ed.p0), np.array(ed.p1)
             L = np.linalg.norm(p1 - p0)
-            if L <= 2 * cut + 0.5:
+            c0, c1 = end_cut(p0), end_cut(p1)
+            if L <= c0 + c1 + 0.5:
                 continue
             d = (p1 - p0) / L
-            ridge_vents.append({"p0": (p0 + d * cut).tolist(), "p1": (p1 - d * cut).tolist(),
-                                "length_m": float(L - 2 * cut), "width_m": 0.30, "height_m": 0.07})
+            ridge_vents.append({"p0": (p0 + d * c0).tolist(), "p1": (p1 - d * c1).tolist(),
+                                "length_m": float(L - (c0 + c1)), "width_m": 0.30, "height_m": 0.07})
 
     # ---- scale markers -----------------------------------------------------------------------------------------
     size = spec["scale_marker_m"]
     u_dir = np.array([math.sin(az), math.cos(az)])
-    dist = w0["width"] / 2 + w0["eave_overhang"] + rng.uniform(1.5, 3.0)
+    if len(spec["wings"]) == 1:
+        front_ext = w0["width"] / 2 + w0["eave_overhang"]
+    else:                                        # L / T: clear of the cross wing's roof too
+        front_ext = front_extent(wings, (w0["cx"], w0["cy"]), front_dir)
+    dist = front_ext + rng.uniform(1.5, 3.0)
     c = np.array([w0["cx"], w0["cy"]]) + front_dir * dist + u_dir * rng.uniform(-w0["length"] / 4, w0["length"] / 4)
     yaw = rng.uniform(0, 2 * math.pi)
     ex = np.array([math.cos(yaw), math.sin(yaw), 0.0]); ey = np.array([-math.sin(yaw), math.cos(yaw), 0.0])
