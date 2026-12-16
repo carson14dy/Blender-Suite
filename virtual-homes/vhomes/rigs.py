@@ -149,9 +149,20 @@ def _cam(rig, idx, device_name, intr, center, target, roll, rng, geo, gps_bias, 
             "metadata": _metadata(rng, center, R, geo, gps_bias, kind), **extra}
 
 
+def _half_diag(house) -> float:
+    """Reach of the roof from the origin (the main wing's centre): its half diagonal for one wing, else the farthest
+    roof-outline corner of any wing."""
+    wings = house["spec"]["wings"]
+    w = wings[0]
+    if len(wings) == 1:
+        return 0.5 * math.hypot(w["length"] + 2 * w["rake_overhang"], w["width"] + 2 * w["eave_overhang"])
+    from .geometry import rg
+    return max(math.hypot(x, y) for v in wings for x, y in rg.Wing(**v).roof_outline().exterior.coords)
+
+
 def ground_rig(house, rng, n, intr, dev, geo, blur_scale):
     w = house["spec"]["wings"][0]
-    half_diag = 0.5 * math.hypot(w["length"] + 2 * w["rake_overhang"], w["width"] + 2 * w["eave_overhang"])
+    half_diag = _half_diag(house)
     plate, top = house["heights"]["plate_m"], house["heights"]["max_m"]
     bias = np.array([rng.normal(0, 2.0), rng.normal(0, 2.0), rng.normal(0, 3.0)])
     start = rng.uniform(0, 2 * math.pi)
@@ -184,6 +195,10 @@ def roof_rig(house, rng, n, intr, dev, geo, blur_scale, walkable_x12=8.0):
         e = np.array(f["frame"]["eave"]); up = np.array(f["frame"]["up"])
         up_plan = np.array([up[0], up[1], 0.0]); up_plan /= max(np.linalg.norm(up_plan), 1e-9)
         inner = polys[f["id"]].buffer(-0.8)
+        if inner.is_empty:                               # a small facet (a cross wing's hip end): stand nearer its edge
+            inner = polys[f["id"]].buffer(-0.2)
+            if inner.is_empty:
+                inner = polys[f["id"]]
         x0, y0, x1, y1 = inner.bounds
         zmax = max(p[2] for p in f["rings"][0]["outer"])
         walk = slope * 12 <= walkable_x12
@@ -228,7 +243,7 @@ def roof_rig(house, rng, n, intr, dev, geo, blur_scale, walkable_x12=8.0):
 
 def drone_rig(house, rng, intr, dev, geo, blur_scale, alt=35.0, overlap=0.75, orbit_n=24, low_n=16):
     w = house["spec"]["wings"][0]
-    half_diag = 0.5 * math.hypot(w["length"] + 2 * w["rake_overhang"], w["width"] + 2 * w["eave_overhang"])
+    half_diag = _half_diag(house)
     top = house["heights"]["max_m"]
     bias = np.array([rng.normal(0, 0.7), rng.normal(0, 0.7), rng.normal(0, 1.0)])
     fx = intr["fx"]

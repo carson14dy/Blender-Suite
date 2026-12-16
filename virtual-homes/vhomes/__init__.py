@@ -14,4 +14,4 @@ Units: metres inside, feet / squares in the report. Frame: x east, y north, z up
 the ground (z = 0 is finished grade).
 """
 
-GENERATOR_VERSION = "0.1.0"
+GENERATOR_VERSION = "0.2.0"

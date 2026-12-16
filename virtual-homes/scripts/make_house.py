@@ -34,7 +34,11 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--seed", type=int, required=True)
     ap.add_argument("--house-id")
-    ap.add_argument("--roof-type", default="gable")
+    ap.add_argument("--roof-type", default="gable", choices=list(spec_mod.ROOF_TYPES),
+                    help="gable / hip: one rectangular wing; L / T: main wing plus a cross wing")
+    ap.add_argument("--wing-style", default=None, choices=list(spec_mod.WING_STYLES),
+                    help="L / T only: gable (both wings), hip (both wings) or mixed (hip main, gable cross wing); "
+                         "default: drawn from the seed")
     ap.add_argument("--out", default="virtual_homes")
     ap.add_argument("--long-side", type=int, default=None, help="long side of the output images in px (default: device full res)")
     ap.add_argument("--samples", type=int, default=128)
@@ -50,7 +54,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     t0 = time.time()
-    sp = spec_mod.make_spec(a.seed, a.house_id, a.roof_type)
+    sp = spec_mod.make_spec(a.seed, a.house_id, a.roof_type, a.wing_style)
     root = os.path.join(a.out, sp["house_id"])
     os.makedirs(root, exist_ok=True)
     house = geometry.build_house(sp)
