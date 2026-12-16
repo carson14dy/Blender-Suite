@@ -9,11 +9,13 @@
 Sets (counts, sizes and samples from render_job.json, written by scripts/render_bundle.py; defaults in
 propmodel/rigs_demo.py):
   stills     hero_street (eye height 1.7 m, front_az side), aerial_34, top_down (orthographic, north up): 3840x2160,
-             PNG + JPG -> OUTDIR/stills/
-  turntable  240 frames, 24 fps, 1920x1080 (--tt-size 1280x720), constant-radius orbit from the house bbox, constant
-             sun -> OUTDIR/turntable/frames/tt_NNNN.png; --encode writes OUTDIR/turntable_<H>p.mp4 (ffmpeg, H.264
-             crf 18, yuv420p, +faststart; the exact command is in plan.json either way)
-  train      ~200 pinhole views at 1440 px: ground ring, aerial orbit at two heights, nadir grid (train) + 20 held-out
+             1024 samples, PNG 16-bit RGBA + JPG -> OUTDIR/stills/
+  turntable  240 frames, 24 fps, 3840x2160, 1024 samples (--tt-size 1920x1080 for a cheaper run), constant-radius
+             orbit from the house bbox, constant sun -> OUTDIR/turntable/frames/tt_NNNN.png (16-bit RGBA PNG);
+             --encode writes OUTDIR/turntable_<H>p.mp4 (ffmpeg, H.264 crf 18, yuv420p, +faststart; the exact command
+             is in plan.json either way). Turntable length is a cost decision: estimate it from the measured still
+             time (timings.json) before rendering it, and use --limit or fewer frames in render_job.json to scale it.
+  train      ~200 pinhole views at 1440 px, 96 samples (kept as they are): ground ring, aerial orbit at two heights, nadir grid (train) + 20 held-out
              views -> ONE COLMAP text dataset OUTDIR/train/colmap/: images/<rig>/<name>.png (train) and
              images/holdout/<name>.png (held out, also listed in holdout.txt for scripts/gpu/compress_splat.py
              holdout), sparse/0/{cameras,images,points3D}.txt: OPENCV pinhole cameras, world->camera quaternions,
@@ -23,13 +25,19 @@ under a camera is ray-cast on the Terrain object (else the grade plane, else the
 
 Presentation only (never saved back): labels, roof-edge curves, LiDAR points and reference planes hidden; the grade
 plane is removed when a LiDAR terrain exists; a neutral apron disc under the terrain; constant sun (render_job sun,
-default 35 deg right of the front, 45 deg up); AgX. Cycles: GPU (OptiX, else CUDA / HIP / oneAPI / Metal) with
-denoising_use_gpu=True, or CPU with --device cpu. With --device gpu and no GPU the script exits 4 at once.
+default 35 deg right of the front, 45 deg up). Render profile: scripts/blender/render_rtx6000.py (RTX PRO 6000:
+Cycles on OptiX only, persistent data, no auto tile, adaptive sampling 0.01, OIDN RGB_ALBEDO_NORMAL on the GPU,
+ACCURATE prefilter, GPU compositor, AgX 'AgX - Medium High Contrast', PNG 16-bit RGBA) is applied after setup_look,
+so its 16-bit RGBA PNG replaces setup_look's 8-bit one. Stills and turntable use its beauty tier (3840x2160 unless
+--max-size / --tt-size / the job say otherwise, 1024 samples, or --samples N); train uses its dataset tier (the
+view size and samples are kept, everything else is the profile). --device gpu is OptiX only and exits 4 at once
+when there is no OptiX GPU. --device cpu is a PREVIEW for tests and layout checks (profile applied with allow_cpu,
+labelled "CPU (preview)" in timings.json and plan.json, never a final render).
 Frame-level resume: a frame whose final file exists is skipped (renders go to *.part.png and are renamed).
 OUTDIR/timings.json is rewritten after every frame (per-set and per-frame seconds, mean luminance; frames darker
 than 0.02 are listed as black). --dry-run writes only plan.json and cameras.json (with --plan-from-job, or without
 bpy, the plan comes from render_job.json's bbox and ground_z and the blend is not opened).
-Exit codes: 0 done, 1 input error, 3 black frames found, 4 no GPU.
+Exit codes: 0 done, 1 input error, 3 black frames found, 4 no OptiX GPU, 5 a profile setting did not read back.
 """
 from __future__ import annotations
 
@@ -42,6 +50,7 @@ import shutil
 import subprocess
 import sys
 import time
+import importlib.util
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.dirname(os.path.dirname(HERE))
@@ -50,6 +59,18 @@ sys.path.insert(0, TOOL)
 import numpy as np  # noqa: E402
 
 from propmodel import rigs_demo as RD  # noqa: E402
+
+
+def load_profile():
+    """render_rtx6000.py (the RTX PRO 6000 render profile), loaded from this folder by path."""
+    spec = importlib.util.spec_from_file_location("render_rtx6000", os.path.join(HERE, "render_rtx6000.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# the render profile's tier per set (train views are a dataset: they keep their own size and samples)
+TIER = {"stills": "beauty", "turntable": "beauty", "train": "dataset"}
 
 HIDE_COLLECTIONS = ("Labels", "Roof edges", "LiDAR points", "Reference data")
 SETS = ("stills", "turntable", "train")
@@ -163,7 +184,8 @@ def write_plan(plan, out, a, job):
            "job_id": job.get("id"), "front_az": plan["front_az"], "source": plan.get("source"),
            "ground_model": plan.get("ground_model"), "target": plan["target"], "house_bbox": plan["house_bbox"],
            "walls_bbox": plan["walls_bbox"], "radii": plan["radii"], "sun": plan["sun"], "counts": counts,
-           "sets": a.only, "device": a.device, "max_size": a.max_size,
+           "sets": a.only, "device": a.device, "preview": a.device == "cpu",
+           "profile": "render_rtx6000.py (beauty: stills, turntable; dataset: train)", "max_size": a.max_size,
            "sizes": {"stills": [plan["stills"][0]["intrinsics"]["width"], plan["stills"][0]["intrinsics"]["height"]],
                      "turntable": [plan["turntable"][0]["intrinsics"]["width"], plan["turntable"][0]["intrinsics"]["height"]]
                      if plan["turntable"] else None,
@@ -299,40 +321,27 @@ def setup_look(bpy, sc, plan, terrain, zmin):
     sc.render.pixel_aspect_x = sc.render.pixel_aspect_y = 1.0
     sc.render.use_file_extension = False
     im = sc.render.image_settings
-    im.file_format, im.color_mode, im.color_depth, im.compression = "PNG", "RGB", "8", 15
+    im.file_format, im.color_mode, im.color_depth, im.compression = "PNG", "RGB", "8", 15   # profile overrides (16-bit RGBA)
     sc.cycles.max_bounces = 8
     sc.cycles.use_adaptive_sampling = True
     sc.cycles.use_denoising = True
 
 
-def setup_device(bpy, sc, device):
-    """-> description string; raises SystemExit(4) when a GPU was asked for and none exists."""
+def apply_set_profile(bpy, sc, set_name, samples, device, profile):
+    """Apply the render profile for ``set_name`` (after setup_look, so its 16-bit RGBA PNG wins). -> (tier, readback,
+    problems). --device gpu: OptiX only, SystemExit(4) when there is none. --device cpu: preview (allow_cpu)."""
+    tier = TIER[set_name]
+    cpu = device == "cpu"
+    samples = int(samples)
+    profile.apply_profile(bpy, sc, tier=tier, samples=samples, heavy=False, set_output=False, allow_cpu=cpu)
+    rb = profile.readback(bpy, sc)
+    return tier, rb, profile.verify(rb, tier=tier, allow_cpu=cpu, samples=samples if tier == "beauty" else None)
+
+
+def device_label(rb, device):
     if device == "cpu":
-        sc.cycles.device = "CPU"
-        return "CPU"
-    prefs = bpy.context.preferences.addons["cycles"].preferences
-    for kind in ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL"):
-        try:
-            prefs.compute_device_type = kind
-        except TypeError:
-            continue
-        try:
-            prefs.refresh_devices()
-        except AttributeError:
-            prefs.get_devices()
-        devs = [d for d in prefs.devices if d.type == kind]
-        if devs:
-            for d in prefs.devices:
-                d.use = d.type == kind
-            sc.cycles.device = "GPU"
-            try:
-                sc.cycles.denoising_use_gpu = True
-            except AttributeError:
-                pass
-            return f"GPU {kind}: " + ", ".join(sorted({d.name for d in devs}))
-    print("render_demo: --device gpu but Cycles finds no GPU (OptiX / CUDA / HIP / oneAPI / Metal); "
-          "use --device cpu for a CPU run", file=sys.stderr)
-    raise SystemExit(4)
+        return "CPU (preview)"
+    return f"GPU {rb['compute_device_type']}: " + ", ".join(sorted(rb["gpu_devices_active"]))
 
 
 def set_camera(bpy, cam_ob, c):
@@ -355,7 +364,10 @@ def set_camera(bpy, cam_ob, c):
 def mean_luma(path):
     try:
         from PIL import Image
-        im = Image.open(path).convert("L").resize((64, 36))
+        im = Image.open(path)
+        if im.mode.startswith("I;16"):                       # 16-bit grey: scale to 8 bit
+            im = im.point(lambda v: v / 257.0).convert("L")
+        im = im.convert("L").resize((64, 36))                # RGBA (16-bit PNGs load as 8-bit RGBA): alpha dropped
         return float(np.asarray(im, float).mean() / 255.0)
     except Exception:  # noqa: BLE001
         return None
@@ -364,7 +376,8 @@ def mean_luma(path):
 def to_jpg(bpy, sc, png, jpg, quality=90):
     try:
         from PIL import Image
-        Image.open(png).convert("RGB").save(jpg, quality=quality, optimize=True, progressive=True)
+        Image.open(png).convert("RGB").save(jpg,       # 16-bit RGBA PNG -> 8-bit RGB (alpha is opaque)
+                                             quality=quality, optimize=True, progressive=True)
         return
     except ImportError:
         pass
@@ -377,7 +390,7 @@ def to_jpg(bpy, sc, png, jpg, quality=90):
     bpy.data.images.remove(img)
 
 
-def render_sets(bpy, sc, plan, paths, a, out, timings, device_desc):
+def render_sets(bpy, sc, plan, paths, a, out, timings, device_desc, profile=None):
     cam_ob = bpy.data.objects.new("RenderDemo camera", bpy.data.cameras.new("RenderDemo camera"))
     sc.collection.objects.link(cam_ob)
     sc.camera = cam_ob
@@ -392,7 +405,12 @@ def render_sets(bpy, sc, plan, paths, a, out, timings, device_desc):
             cams = cams[:a.limit]
         st = timings["sets"].setdefault(set_name, {"frames": len(cams), "rendered": 0, "skipped": 0, "seconds": 0.0})
         st["frames"] = len(cams)
-        sc.cycles.samples = int(cfg[set_name]["samples"])
+        tier, rb, bad = apply_set_profile(bpy, sc, set_name, cfg[set_name]["samples"], a.device,
+                                          profile or load_profile())
+        st["tier"], st["samples"] = tier, int(cfg[set_name]["samples"])
+        if bad:
+            print("render_demo: profile did not read back:", "; ".join(bad), file=sys.stderr)
+            raise SystemExit(5)
         t_set = time.time()
         for c in cams:
             path = paths[c["name"]]
@@ -522,7 +540,12 @@ def main(argv=None):
                           "source": doc["source"]}))
         return 0
     setup_look(bpy, sc, plan, terrain, zmin)
-    device_desc = setup_device(bpy, sc, a.device)
+    profile = load_profile()
+    _, rb0, bad0 = apply_set_profile(bpy, sc, "stills", plan["config"]["stills"]["samples"], a.device, profile)  # exit 4 here
+    if bad0:
+        print("render_demo: profile did not read back:", "; ".join(bad0), file=sys.stderr)
+        return 5
+    device_desc = device_label(rb0, a.device)
     tp = os.path.join(out, "timings.json")
     prev = {}
     if os.path.exists(tp):
@@ -532,10 +555,11 @@ def main(argv=None):
         except ValueError:
             prev = {}
     timings = {"schema": "render_demo.timings/1", "started": dt.datetime.now().isoformat(timespec="seconds"),
-               "device": device_desc, "blend_open_s": round(time.time() - t_open, 2),
+               "device": device_desc, "preview": a.device == "cpu", "profile": profile.PROFILE_ID,
+               "blender": rb0["blender"], "blend_open_s": round(time.time() - t_open, 2),
                "sets": {}, "frames": prev.get("frames", []) if prev else [], "black_frames": [],
                "_prev_total": float(prev.get("total_s", 0.0)) if prev else 0.0}
-    render_sets(bpy, sc, plan, paths, a, out, timings, device_desc)
+    render_sets(bpy, sc, plan, paths, a, out, timings, device_desc, profile)
     if "train" in a.only:
         pts = colmap_points(bpy, job, job_dir, terrain, plan["target"], max(plan["radii"]["clear"] * 2.5, 25.0),
                             fallback_z)

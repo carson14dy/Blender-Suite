@@ -48,6 +48,12 @@ This repository is public. These rules apply to every session and every agent wo
 - Review loops are capped: the demo tier has none; the accuracy tier stops after 3 rounds or when the roof
   items are clear. Facts from the property owner override LiDAR and photo readings.
 
+## Rendering
+
+- Final renders use `property-model-pipeline/scripts/blender/render_rtx6000.py`'s beauty tier on OptiX GPUs
+  (training views use its dataset tier; measurement and check renders are exempt). Turntable length is a cost
+  decision: estimate it from the measured still time before rendering one.
+
 ## Rented GPUs and paid services
 
 - Rent a GPU box only at an hourly price the user approved; if the listed price differs, ask again. Set

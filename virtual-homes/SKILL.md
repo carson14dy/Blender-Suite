@@ -33,6 +33,22 @@ Output: `house_NNN/{answer_key.json, cameras.json, house.json, scene.blend, rend
   device metadata with realistic GPS / compass error (never ground truth).
 * Frame: x east, y north, z up, metres, origin = house centre at grade; `geo_origin` maps it to lat/lon.
 
+## Render profile (RTX PRO 6000)
+
+The rig photos are photogrammetry / training views, so `make_house.py` renders them with the DATASET tier of
+`property-model-pipeline/scripts/blender/render_rtx6000.py`, imported by path (one copy; `vhomes/blender_scene.py`
+`load_profile()`). Needs Blender 4.2 or newer, tested on 5.3.0: run `blender --version` first.
+
+* Cycles on OptiX only (every OptiX device on, CPU devices off), persistent data on, auto tile off, adaptive
+  sampling 0.01, OIDN RGB_ALBEDO_NORMAL on the GPU with ACCURATE prefilter, GPU compositor, AgX with "AgX - Medium
+  High Contrast", raw PNG 16-bit RGBA, viewport preview 128 with preview denoising.
+* Dataset tier: the image size (`--long-side`) and `--samples` are yours; the profile does not force 4K / 1024.
+  The final photos stay 8-bit RGB (`post.finish` adds the lens model, blur and noise).
+* `--device gpu`: OptiX only, exit 4 with no OptiX GPU. `--device cpu` and `auto` without a GPU are previews.
+* A beauty or hero image of a house (4K, 1024 samples) is a different job: use the beauty tier, e.g.
+  `blender -b scene.blend --python property-model-pipeline/scripts/blender/render_rtx6000.py -- [--heavy] [--post] [--animation]`.
+* Exempt: measurement and check renders (flat emission ids, 1-sample check passes, synthetic sensors).
+
 ## Rigs
 
 * ground: ~40 phone photos walking around the house at eye height, 4-12 m outside the eaves.
