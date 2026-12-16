@@ -76,7 +76,7 @@ def expected(site, house, job=None):
     else:
         v = detail.get("verified") or {}
         exp["rows"] = detail.get("cardRows") or exp["index_rows"]
-        exp["squares"] = v.get("squares") or (v.get("areaM2", 0) / 0.09290304 / 100.0)
+        exp["squares"] = v.get("squares") or ((v.get("areaM2") or 0) / 0.09290304 / 100.0)
         exp["facets"] = v.get("facets")
         exp["source"] = "detail.json"
     return exp

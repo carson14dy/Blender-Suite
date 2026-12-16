@@ -135,6 +135,21 @@ def _m(report, key, default=0.0):
     return float(v) if v is not None else default
 
 
+def _m_or_none(report, key):
+    """A measured value in SI, or None when report.json has not measured it: detail.json writes null, never 0, for
+    an unmeasured line (Carson, 2026-12-10), so a reader such as Rooftec cannot take it for a measured zero."""
+    v = (report.get("measurements_si") or {}).get(key)
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def _round_or_none(v, nd):
+    return None if v is None else round(v, nd)
+
+
 def _s(report, key):
     v = (report.get("measurement_sigma_si") or {}).get(key, 0.0)
     try:
@@ -188,12 +203,15 @@ def card_rows(report, waste=None):
 
 
 def verified_block(report):
-    v = {"areaM2": round(_m(report, "roof.area"), 1),
-         "areaFt2": round(_m(report, "roof.area") * SQFT_PER_M2, 1),
-         "squares": round(_m(report, "roof.area") * SQFT_PER_M2 / 100.0, 2)}
+    """The measured lines. An unmeasured line is null (None), never 0."""
+    area = _m_or_none(report, "roof.area")
+    v = {"areaM2": _round_or_none(area, 1),
+         "areaFt2": _round_or_none(None if area is None else area * SQFT_PER_M2, 1),
+         "squares": _round_or_none(None if area is None else area * SQFT_PER_M2 / 100.0, 2)}
     for name, key in EDGES:
-        v[name + "M"] = round(_m(report, key), 2)
-    v["dripEdgeM"] = round(_m(report, "edge.eave") + _m(report, "edge.rake"), 2)
+        v[name + "M"] = _round_or_none(_m_or_none(report, key), 2)
+    eave, rake = _m_or_none(report, "edge.eave"), _m_or_none(report, "edge.rake")
+    v["dripEdgeM"] = None if eave is None or rake is None else round(eave + rake, 2)
     v["facets"] = facet_count(report)
     return v
 
@@ -250,8 +268,10 @@ def detail_json(report, label, extras=None, waste=None, note=None, generated=Non
     d["pitch"]["text"] = p["text"]
     d["facets"] = [{"id": f.get("id"), "pitch": f"{float(f['pitch']):.1f}/12", "rise": round(float(f["pitch"]), 2),
                     "azimuth": None if f.get("azimuth") is None else round(float(f["azimuth"]), 1),
-                    "areaM2": round(float(f.get("area_m2", 0)), 2),
-                    "areaFt2": round(float(f.get("area_sqft") or float(f.get("area_m2", 0)) * SQFT_PER_M2), 1)}
+                    "areaM2": None if f.get("area_m2") is None else round(float(f["area_m2"]), 2),
+                    "areaFt2": (round(float(f["area_sqft"]), 1) if f.get("area_sqft")
+                                else None if f.get("area_m2") is None
+                                else round(float(f["area_m2"]) * SQFT_PER_M2, 1))}
                    for f in report.get("facets") or []]
     if waste is not None:
         d["wasteSuggestedPct"] = waste
