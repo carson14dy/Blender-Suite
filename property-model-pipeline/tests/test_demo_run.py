@@ -14,7 +14,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.dirname(HERE)
 DEMO = os.path.join(TOOL, "scripts", "demo_run.py")
 sys.path.insert(0, TOOL)
-sys.path.insert(0, os.path.join(HERE, "fixtures", "demo_job"))
+import propmodel  # noqa: E402  (points at the roof-reports checkout)
+FIXTURE = os.path.join(propmodel.TOOL, "tests", "fixtures", "demo_job")   # the demo_job fixture lives in roof-reports
+sys.path.insert(0, FIXTURE)
 import make_fixture as FX  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("demo_run_mod", DEMO)
@@ -63,9 +65,9 @@ def job(tmp_path_factory):
 
 def test_refuses_job_inside_the_repo(tmp_path):
     r = subprocess.run([sys.executable, DEMO, "new", os.path.join(TOOL, "jobs", "x"), "--address", "1 A St",
-                        "--profile", os.path.join(HERE, "fixtures", "demo_job", "profile.json")],
+                        "--profile", os.path.join(FIXTURE, "profile.json")],
                        capture_output=True, text=True)
-    assert r.returncode != 0 and "refusing JOB inside the repo" in (r.stdout + r.stderr)
+    assert r.returncode != 0 and "refusing JOB inside a repo" in (r.stdout + r.stderr)
     assert not os.path.exists(os.path.join(TOOL, "jobs"))
 
 
@@ -178,7 +180,7 @@ def test_overridable_stop_needs_yes(tmp_path):
 
 
 def _pm_module():
-    spec = importlib.util.spec_from_file_location("pm_cli_demo", os.path.join(TOOL, "scripts", "pm.py"))
+    spec = importlib.util.spec_from_file_location("pm_cli_demo", os.path.join(propmodel.TOOL, "scripts", "pm.py"))
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m

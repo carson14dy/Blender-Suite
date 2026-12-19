@@ -9,6 +9,10 @@ Each house is rebuilt exactly from one integer seed. The answer key is computed 
 geometry by an independent module and must agree with the roof builder's own numbers before it is written; the
 Blender roof mesh is re-measured in Blender and must equal the key (float32, ~1e-8 relative).
 
+The house spec, exact geometry and answer key (`vhomes.spec`, `vhomes.geometry`, `vhomes.answer_key`) live in the
+roof-reports repository (`virtual-homes/` there), checked out next to this one or named by `ROOF_REPORTS`; this
+folder keeps the Blender side (camera rigs, scene, renders, lens effects) and `vhomes/__init__.py` joins the two.
+
 ## Run
 
 ```bash
@@ -75,7 +79,7 @@ The rig photos are photogrammetry / training views, so `make_house.py` renders t
 * Tests: hip against a closed-form hand calculation (40 seeds); L/T answer key vs builder cross-check for every
   style (25 seeds each, 200 per case checked while building); gable houses are byte-identical to 0.1.0 apart from
   `generator_version`.
-* Roof builder fix this needed (`property-model-pipeline/propmodel/roofgeom.py`, shared with the measured houses):
+* Roof builder fix this needed (`roof-reports/propmodel/roofgeom.py` in the roof-reports repository, shared with the measured houses):
   GEOS (3.13, 3.14) set operations on pieces that share an edge to ~1e-15 m could drop a piece or leave a zero-width
   slit; unions now fall back to a 1e-9 m grid when the plain result loses area or pieces, slits are removed, and the
   half-plane cut no longer emits a box corner twice. The property-model-pipeline tests pass unchanged.

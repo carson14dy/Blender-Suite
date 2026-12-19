@@ -2,8 +2,10 @@
 
 This repository is public. These rules apply to every session and every agent working in it, mostly around
 `property-model-pipeline/` (measured house models from public data). The demo procedure is in
-`property-model-pipeline/references/demo-runbook.md`; data sources in
-`property-model-pipeline/references/data-sources.md`.
+`property-model-pipeline/references/demo-runbook.md`. The measurement code (`pm.py`, `propmodel/`, records, hazards,
+diagrams) and its references, data sources included (`roof-reports/references/data-sources.md`), live in the private
+roof-reports repository, checked out next to this one (or `ROOF_REPORTS`); its `CLAUDE.md` has the same data and
+privacy rules. A measurement change is made there, not here.
 
 ## Data
 
@@ -14,9 +16,9 @@ This repository is public. These rules apply to every session and every agent wo
   and left alone: no browser User-Agent, no alternate host, no retry loop.
 - Every ArcGIS query names its fields. `outFields=*` is refused in code (`ValueError`); do not add a code path
   that sends it.
-- Region profiles (`property-model-pipeline/references/regions/*.json`; none ship with the repo, see that folder's
-  `README.md`) hold endpoints and field lists only. Check one with `python3 -m propmodel.regions --check FILE`
-  (run from `property-model-pipeline/`) before use.
+- Region profiles (`roof-reports/references/regions/*.json` in the roof-reports repo; none ship with it, see that
+  folder's `README.md`) hold endpoints and field lists only. Check one with `python3 -m propmodel.regions --check FILE`
+  (run from `property-model-pipeline/` here or `roof-reports/` there) before use.
 
 ## Privacy
 

@@ -123,10 +123,11 @@ Past effort that belongs here:
 Notation (scratch paths are examples; nothing house-specific goes into the repo):
 
 ```bash
-T=<repo>/property-model-pipeline         # this toolkit
+T=<repo>/property-model-pipeline         # this toolkit (Blender, site, studio, render)
+R=<parent>/roof-reports/roof-reports     # the measurement toolkit: roof-reports repo, checked out next to this one
 S=<scratch dir outside the repo>
 export PROPMODEL_CACHE=$S/cache          # every download is cached here; PROPMODEL_OFFLINE=1 = cache only
-PM="python3 $T/scripts/pm.py"
+PM="python3 $R/scripts/pm.py"
 J=$S/jobs/<slug>                         # one folder per house (scratch only)
 ST=$S/studio_site                        # the COMPLETE studio site folder (scripts/studio/restore_site.md)
 ```
@@ -182,16 +183,16 @@ Wrapper stage names, in order, and the runbook stage each belongs to:
   ```
   Do not pass `--parcel-url` without `--parcel-fields` (the CLI refuses it; the records stage reads the
   parcel anyway).
-* Region profile: `references/regions/<name>.json` (schema and the new-city checklist in
-  `references/regions/README.md`; check a profile with `python3 -m propmodel.regions --check FILE`).
-* New city, no profile: run "A new city or state" in `references/data-sources.md` first (budget +20 min).
+* Region profile: `$R/references/regions/<name>.json` (schema and the new-city checklist in
+  `$R/references/regions/README.md`; check a profile with `python3 -m propmodel.regions --check FILE`).
+* New city, no profile: run "A new city or state" in `$R/references/data-sources.md` first (budget +20 min).
   Find the city's ArcGIS host through one of its public web-app items, never by guessing host names. Write
   the profile, check it, then run as normal.
 * Gate G0.
 
 ### S1 property records (2 min, in parallel with S2; required for every demo house)
 ```bash
-python3 $T/scripts/records.py $J --profile sioux-falls-sd [--offline]
+python3 $R/scripts/records.py $J --profile sioux-falls-sd [--offline]
 ```
 * Out: `$J/data/records.json`, `$J/out/sections/40_records.md`, `$J/out/detail_extra/records.json`.
 * City layers (Sioux Falls): parcel (lot area, legal description, land use, addition, county, county id),
@@ -215,8 +216,8 @@ python3 $T/scripts/records.py $J --profile sioux-falls-sd [--offline]
 
 ### S1b hazards and extra data (1-3 min, in parallel; ranking in section 7)
 ```bash
-python3 $T/scripts/hazards.py $J --profile sioux-falls-sd --years 10 [--offline]
-python3 $T/scripts/hazards.py $J --profile sioux-falls-sd --only roof      # again after S4: needs the fitted roof
+python3 $R/scripts/hazards.py $J --profile sioux-falls-sd --years 10 [--offline]
+python3 $R/scripts/hazards.py $J --profile sioux-falls-sd --only roof      # again after S4: needs the fitted roof
 ```
 * Out: `$J/data/hazards.json`, `$J/out/sections/50_hazards.md`, `$J/out/detail_extra/hazards.json`.
 * `--only reports|flood|roof|permits` re-runs one part.
@@ -250,14 +251,14 @@ $PM plot $J                                                     # LOOK at $J/ove
 ### S3 wing spec: the one manual step (10-15 min)
 ```bash
 $PM suggest $J                 # one-wing starting spec.json from the LiDAR planes
-#   hand-edit $J/spec.json from the plane table and overview.png (references/model-spec.md)
+#   hand-edit $J/spec.json from the plane table and overview.png ($R/references/model-spec.md)
 $PM fit $J
 $PM resid $J                   # per-plane residuals -> data/resid.json, resid.png
 ```
 * `suggest` gets hip-vs-gable wrong on cross-gable houses: do not trust it. Typical edits: gable plus cross
   gable, lopsided gables (`eave_height_b`, `eave_overhang_b`), porch roofs (`roof_only: true`).
 * Iterate until G3 passes: roof_z RMS <= 0.10 m, no CONFLICT row, every accepted LiDAR plane of 8 m2 or more
-  assigned to a wing.
+  assigned to a wing, and every lower wing that stands against a taller wall tied with `abut` (G3.abut).
 * Time box: 3 fit iterations or 15 min. Not converged: fall back to one measured outline plus per-plane
   facets (the outline-walls path of the hillside job) and tell the client the report is about 30 min later.
 
@@ -265,7 +266,7 @@ $PM resid $J                   # per-plane residuals -> data/resid.json, resid.p
 ```bash
 $PM edges $J --write-obs                                         # outermost on-plane returns per eave / rake
 $PM fit $J --accept --use-edges --sigma-free pitches,eave_heights
-python3 $T/scripts/hazards.py $J --profile sioux-falls-sd --only roof
+python3 $R/scripts/hazards.py $J --profile sioux-falls-sd --only roof
 ```
 * `edges` writes `data/edges.json` and outline observations at the measured drip edges; `--use-edges` frees
   the overhangs it measured, with the measurement as the prior; `--sigma-free` gives a non-zero sigma even
@@ -303,7 +304,7 @@ python3 $T/scripts/blender/render_thumbnail.py $J/out/model_site.blend $J/out/th
 
 ### S7 roof diagrams (< 1 min, CPU, no AI)
 ```bash
-python3 $T/scripts/roof_diagrams.py $J --out $J/out/diagrams [--dpi 300] [--units ft]
+python3 $R/scripts/roof_diagrams.py $J --out $J/out/diagrams [--dpi 300] [--units ft]
 ```
 * Four letter-size pages, SVG + PNG: length (every edge labelled, coloured by kind, per-kind totals), pitch
   (x/12 per facet with a slope arrow), area (ft2 per facet, total in squares), summary (totals, predominant
@@ -430,6 +431,7 @@ confidence statement. Hard STOPs (privacy, sigma = 0, an address in the public r
 | G3.roof_rms | LiDAR roof_z RMS | <= 0.10 m | | above | only past the time box: "This roof is more complex than usual; the report will be about 30 minutes later." |
 | G3.planes | accepted planes >= 8 m2 assigned to a wing | all | | any unassigned | same |
 | G3.outside | plane returns outside the model | <= 5 % | above | | nothing |
+| G3.abut | a lower wing ending 0.02-1.5 m short of a taller wall, no spec `abut` | none | | any (overridable: a real gap) | nothing |
 | G3.conflict | observations > 3σ from the fit | none | | any | nothing until explained |
 | G4.edges | exterior edge length measured from returns | >= 70 % | below (trees): listed in the report | none measured | nothing |
 | G4.overhang | fitted overhang per wing | 0.15-1.6 m | outside 0.15-1.6 m | above 2.5 m | nothing |
@@ -503,11 +505,13 @@ are spotter points, not a measurement at the house, and the section says so.
 
 ## 8. Tool names (who owns what)
 
+Since 2026-12-19 the measurement tools (`scripts/pm.py`, `records.py`, `hazards.py`, `roof_diagrams.py`, every `propmodel/` module but `rigs_demo.py`, `references/` except this runbook) live in the roof-reports repository (`$R`); the paths below are relative to `$T` or `$R`, whichever holds the file.
+
 | Tool | Owner group |
 |---|---|
 | `scripts/demo_run.py` (`new`, `run`, `status`), `scripts/details_stub.py`, `scripts/pm.py`, `propmodel/{fusion,lidar,ept,edges,multipatch,features,confidence}.py` | A: wrapper + core |
 | `scripts/studio/{package_house,md2html,glb_to_gltf_json,report_pdf,csp_server,smoke}.py`, `report_pdf.js`, `smoke.js`, `print.css`, `restore_site.md`, `site_manifest.json`, `scripts/blender/export_studio_glb.py` | B: studio tools |
-| `references/*.md`, `references/regions/*`, `SKILL.md`, repo-root `CLAUDE.md` | C: docs + profiles |
+| `references/*.md`, `$R/references/regions/*`, `SKILL.md`, repo-root `CLAUDE.md` | C: docs + profiles |
 | `scripts/roof_diagrams.py`, `scripts/render_bundle.py`, `scripts/blender/render_demo.py`, `scripts/topaz_manifest.py`, `propmodel/{diagrams,rigs_demo}.py` | D: render + diagrams |
 | `scripts/gpu/{gpu_job.sh,grut_env.sh,train_splat.sh,compress_splat.py,higgsfield_cli.sh,MCP_SEQUENCE.md}` | E: GPU job + splat |
 | `scripts/records.py`, `scripts/hazards.py`, `propmodel/{records,hazards,regions,privacy,sources}.py` | F: records + hazards + privacy |

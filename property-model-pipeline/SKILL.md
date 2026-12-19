@@ -1,12 +1,16 @@
 ---
 name: property-model-pipeline
-description: Build measurement-grade 3D models of houses/buildings in Blender by fusing inspection photos, satellite/aerial imagery, parcel data, USGS LiDAR and past measurement reports, with every number carrying a ±1σ uncertainty. Use for roof/siding measurement reports (area, squares, pitch, ridge/hip/valley/eave/rake lengths, wall areas), "model this house/property in Blender", "measure this roof", reconciling old reports with new evidence, or checking an inspection against a 3D model.
+description: Build measurement-grade 3D models of houses/buildings in Blender by fusing inspection photos, satellite/aerial imagery, parcel data, USGS LiDAR and past measurement reports, with every number carrying a ±1σ uncertainty. Use for roof/siding measurement reports (area, squares, pitch, ridge/hip/valley/eave/rake lengths, wall areas), "model this house/property in Blender", "measure this roof", reconciling old reports with new evidence, or checking an inspection against a 3D model. The measurement half (LiDAR, fit, report, diagrams) lives in the roof-reports repository, checked out next to this one; this skill builds, details, renders and packages the measured model in Blender.
 ---
 
 # Property Model Pipeline (measurement-grade)
 
 Turns an address + any evidence you have into an exact parametric Blender model and a
-measurement report. Accuracy comes from three rules:
+measurement report. Since 2026-12-19 the measurement code (`pm.py`, `propmodel/`, records, hazards, diagrams,
+`references/` except the demo runbook) lives in the **roof-reports** repository and its `roof-reports` skill; this
+folder keeps the Blender build, presentation detail, yard, studio, renders and the demo wrapper, and finds
+roof-reports as a sibling checkout (`parent/Blender-Suite`, `parent/roof-reports`) or through `ROOF_REPORTS`
+(`propmodel/__init__.py` here points the package there). Accuracy comes from three rules:
 
 1. **Model, don't trace.** The building is a few *wings* (rectangular sections with a
    gable / hip / shed / flat / gambrel / mansard / pyramid / asymmetric roof). Geometry is
@@ -20,19 +24,21 @@ measurement report. Accuracy comes from three rules:
    disagrees by > 3σ is flagged CONFLICT (old report before an addition, footprint traced
    at the roof edge, wrong building, unit mistake).
 
-Read `references/accuracy-budget.md` once — it lists the σ to give each kind of evidence and
+Read `roof-reports/references/accuracy-budget.md` once — it lists the σ to give each kind of evidence and
 the classic error traps (Web-Mercator scale, roof-edge vs wall footprints, building lean in
 orthophotos, drone altitude above take-off vs above roof, LiDAR older than a renovation).
 
 ## Setup (once)
 
 ```bash
+git clone https://github.com/carson14dy/roof-reports ../roof-reports   # next to this repository (private)
 pip install -r property-model-pipeline/requirements.txt   # numpy shapely laspy pillow requests
 pip install bpy        # optional: headless Blender as a Python module (Python 3.11/3.13 wheels)
 ```
 Real Blender (GUI) works too: pass `--blender /path/to/blender`, or drive an open Blender
 through the blender-mcp addon with `scripts/blender/send_to_mcp.py`.
-`PM=property-model-pipeline/scripts/pm.py` below. Set `PROPMODEL_CACHE` to move the download cache.
+`PM=../roof-reports/roof-reports/scripts/pm.py` below (roof-reports; its `pm.py blender` runs this repository's
+`scripts/blender/build_model.py`). Set `PROPMODEL_CACHE` to move the download cache.
 
 ## Fast demo path (address to studio page in under an hour)
 
@@ -41,7 +47,7 @@ USGS LiDAR; no photos, no listing sites). Full procedure, gate table and client 
 `references/demo-runbook.md`. Job folders live in scratch, never in this repo.
 
 ```bash
-python3 scripts/demo_run.py new  JOB --address "<address>" --profile city-st   # references/regions/city-st.json: write it first (references/regions/README.md)
+python3 scripts/demo_run.py new  JOB --address "<address>" --profile city-st   # roof-reports/references/regions/city-st.json: write it first (its README.md)
 python3 scripts/demo_run.py run  JOB --site-dir STUDIO     # records, hazards, fetch, LiDAR, city LOD2, starting spec
 #   exits 3 at the one manual step: edit JOB/spec.json wings from the LiDAR plane table + JOB/overview.png (10-15 min)
 python3 scripts/demo_run.py run  JOB --site-dir STUDIO --from fit   # fit, drip edges, checks, build, diagrams, package, smoke test
@@ -57,7 +63,8 @@ Gates that STOP a run (fix the cause, never hand-edit a number):
 * G1p / G8: any owner, taxpayer or contractor field in a saved or packaged file (hard);
 * G2: no city footprint at the address, LiDAR under 2 pts/m2, or a city-to-LiDAR shift above 1.5 m (wrong
   building or datum);
-* G3: roof_z RMS above 0.10 m, a CONFLICT row, or an unassigned LiDAR plane of 8 m2 or more (time box: 3 fits);
+* G3: roof_z RMS above 0.10 m, a CONFLICT row, an unassigned LiDAR plane of 8 m2 or more, or a lower wing ending
+  short of a taller wall without a spec `abut` (time box: 3 fits);
 * G4: drip edges not measured, an overhang above 2.5 m, or sigma = 0 on the area or an edge total (hard);
 * G6-G8: Blender mesh area off the report by > 0.5 %, diagram totals off the report, a studio file over
   15 MB, a failed strict-CSP smoke test, studio squares more than 1 % off the report.
@@ -76,7 +83,7 @@ python3 $PM fetch JOB        # OSM + Microsoft footprints, orthophoto, 3DEP DEM,
 python3 $PM lidar JOB        # USGS 3DEP point cloud -> level datum, tree-free roof points, planes (pitch ±σ), outline
 python3 $PM plot  JOB        # LOOK at JOB/overview.png (Read the image) before modelling
 python3 $PM suggest JOB      # one-wing starting spec.json from LiDAR planes
-#   -> edit JOB/spec.json: split L/T/U plans into wings, set roof types (see references/model-spec.md)
+#   -> edit JOB/spec.json: split L/T/U plans into wings, set roof types (see roof-reports/references/model-spec.md)
 python3 $PM obs JOB add --target roof.area --value "25.3 sq" --sigma 2% --source "EagleView 2019-06" --kind past_report
 python3 $PM obs JOB import past_measurements.csv              # bulk: target,value,sigma,source,kind,date
 python3 $PM fit JOB          # -> fit.json, model.json, report.md/.json, overview.png (with model)
@@ -92,6 +99,7 @@ Wing-design hints (from the plane list `pm.py lidar` prints and the overview):
 * Two big planes facing opposite directions → gable; four → hip; pitch breaks → gambrel/mansard.
 * Different ridge heights or pitches → separate wings. A lower garage/porch is its own wing.
 * Cross gables: give the projecting wing enough `length` that its ridge dies into the main roof.
+* A lower wing against a taller wall (garage, porch): add `"abut": [["G", "M"]]`. Nothing observes that end.
 * Same plate height & pitch everywhere → `ties` (e.g. `[["M.pitch","G.pitch"]]`) to share evidence.
 * Free only what evidence can determine; give everything else a prior (e.g. overhang 0.45 ± 0.15 m).
 * Split-level / lopsided gable (equal pitch, plates at different heights): one wing with
@@ -131,7 +139,7 @@ Undocumented site APIs are not used.
 
 ## Photos from inspections
 
-`references/photo-measurement.md` has the full method. Short version:
+`roof-reports/references/photo-measurement.md` has the full method. Short version:
 * `pm.py photo-info IMG...` → focal length in px, GPS, drone altitude/gimbal, nadir GSD.
 * `pm.py photo-measure --points pts.json` → rectify a wall/roof plane from a known object
   (door 36×80 in, garage door, brick courses, a tape in frame) and measure lengths or a rake
@@ -193,7 +201,7 @@ features come in the city's datum — apply the per-source shift the fit estimat
 glTF colours on export.
 
 Hillside lots and new cities: find the local parcel, assessor, LiDAR-inventory and planimetric
-layers first (`references/data-sources.md`, "A new city or state"). For a house cut into a slope run
+layers first (`roof-reports/references/data-sources.md`, "A new city or state"). For a house cut into a slope run
 `pm.py lidar --ground-mode surface --footprint-file <city outline> --footprint-shift dx,dy --accept
 --flat-z lo,hi` (filtered ground surface, real roof planes only, decks listed with their heights) and
 `build_site.py --ground filtered --ground-exclude decks.json --house-extra garage.json`. In
@@ -251,4 +259,4 @@ Tests: `BLENDER=/path/to/blender BPY_PYTHON=/path/to/python python3 property-mod
 * Tell the user the LiDAR year and any CONFLICT rows, in plain words, with the report.
 * Units: internally metres. Accept "42' 6\"", "12.95m", "25.3 sq", "2450 sqft", "6/12", "26.6deg".
 * Attribution: Esri imagery / OSM / Microsoft footprints require attribution in deliverables
-  (`references/data-sources.md`).
+  (`roof-reports/references/data-sources.md`).

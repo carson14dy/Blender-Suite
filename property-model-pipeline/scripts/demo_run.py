@@ -62,19 +62,21 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.dirname(HERE)
 sys.path.insert(0, TOOL)
 
+import propmodel  # noqa: E402  (the measurement steps live in the roof-reports repository: propmodel/__init__.py)
 from propmodel import confidence as C  # noqa: E402
 from propmodel import features as FT  # noqa: E402
 
-PM = os.path.join(HERE, "pm.py")
+RR = os.path.join(propmodel.TOOL, "scripts")       # roof-reports scripts: pm.py, records.py, hazards.py, roof_diagrams.py
+PM = os.path.join(RR, "pm.py")
 STAGES = ["init", "records", "hazards", "fetch", "lidar", "city3d", "spec", "fit", "edges", "checks", "blender",
           "details", "site", "thumb", "diagrams", "export", "package", "test", "publish", "render"]
 ORDER = {s: i for i, s in enumerate(STAGES)}
 SCRIPTS = {   # owner scripts the wrapper calls by path (missing -> the stage is skipped with a WARN)
-    "records": os.path.join(HERE, "records.py"), "hazards": os.path.join(HERE, "hazards.py"),
+    "records": os.path.join(RR, "records.py"), "hazards": os.path.join(RR, "hazards.py"),
     "details_stub": os.path.join(HERE, "details_stub.py"),
     "add_details": os.path.join(HERE, "blender", "add_details.py"), "add_site": os.path.join(HERE, "blender", "add_site.py"),
     "build_site": os.path.join(HERE, "build_site.py"), "thumb": os.path.join(HERE, "blender", "render_thumbnail.py"),
-    "diagrams": os.path.join(HERE, "roof_diagrams.py"), "export": os.path.join(HERE, "blender", "export_studio_glb.py"),
+    "diagrams": os.path.join(RR, "roof_diagrams.py"), "export": os.path.join(HERE, "blender", "export_studio_glb.py"),
     "package": os.path.join(HERE, "studio", "package_house.py"), "pdf": os.path.join(HERE, "studio", "report_pdf.py"),
     "smoke": os.path.join(HERE, "studio", "smoke.py"), "render_bundle": os.path.join(HERE, "render_bundle.py"),
     "mcp_sequence": os.path.join(HERE, "gpu", "MCP_SEQUENCE.md"),
@@ -108,10 +110,10 @@ def repo_root():
 
 
 def refuse_in_repo(job):
-    rr = os.path.realpath(repo_root())
     jj = os.path.realpath(job)
-    if jj == rr or jj.startswith(rr + os.sep):
-        raise SystemExit(f"refusing JOB inside the repo ({rr}): house data stays in scratch (the repo is public)")
+    for rr in (os.path.realpath(repo_root()), os.path.realpath(propmodel.ROOF_REPORTS)):
+        if jj == rr or jj.startswith(rr + os.sep):
+            raise SystemExit(f"refusing JOB inside a repo ({rr}): house data stays in scratch")
 
 
 def jload(path, default=None):

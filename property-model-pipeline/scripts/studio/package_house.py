@@ -505,8 +505,15 @@ def builtin_privacy_scan(root):
 
 def privacy_scan(root):
     """-> (ok, report text, which scanner). Uses F's `python3 -m propmodel.privacy scan DIR` when installed."""
-    have = os.path.exists(os.path.join(TOOLKIT, "propmodel", "privacy.py")) or \
-        os.path.isdir(os.path.join(TOOLKIT, "propmodel", "privacy"))
+    # propmodel/__init__.py here points the package at the roof-reports checkout: look in every package folder
+    try:
+        if TOOLKIT not in sys.path:
+            sys.path.insert(0, TOOLKIT)
+        import propmodel
+        dirs = list(propmodel.__path__)
+    except ImportError:
+        dirs = []
+    have = any(os.path.exists(os.path.join(d, "privacy.py")) or os.path.isdir(os.path.join(d, "privacy")) for d in dirs)
     if have:
         env = dict(os.environ, PYTHONPATH=TOOLKIT + os.pathsep + os.environ.get("PYTHONPATH", ""))
         r = subprocess.run([sys.executable, "-m", "propmodel.privacy", "scan", root], cwd=TOOLKIT, env=env,
