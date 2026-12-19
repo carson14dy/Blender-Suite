@@ -29,4 +29,4 @@ if not os.path.isfile(os.path.join(_PKG, "answer_key.py")):
                       f"Blender-Suite or set ROOF_REPORTS (looked in {ROOF_REPORTS})")
 __path__ = [_PKG, _HERE]
 
-GENERATOR_VERSION = "0.1.0"
+GENERATOR_VERSION = "0.2.0"

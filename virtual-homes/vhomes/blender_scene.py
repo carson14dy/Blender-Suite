@@ -14,6 +14,8 @@ import math
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector
+from shapely.geometry import LineString, Polygon
+from shapely.ops import unary_union
 
 ROOF_DECK_M = 0.04          # shingles + sheathing thickness below the measured top surface
 FASCIA_H, FASCIA_T = 0.20, 0.03
@@ -367,8 +369,22 @@ def build_gutter(name, coll, mat, a, b, along, out, top_z):
 
 def build_downspouts(k, coll, mat, a, b, along, out, bottom_z, overhang, house):
     L = np.linalg.norm(b - a)
-    rake = house["spec"]["wings"][0]["rake_overhang"]
-    ends = [a + along * (rake + 0.25)] + ([b - along * (rake + 0.25)] if L > 10.0 else [])
+    wings = house["spec"]["wings"]
+    if len(wings) == 1 and wings[0]["type"] == "gable":
+        rake = wings[0]["rake_overhang"]
+        ends = [a + along * (rake + 0.25)] + ([b - along * (rake + 0.25)] if L > 10.0 else [])
+    else:
+        # the stretch of this eave that runs along a wall (hip ends, valleys and other wings cut it short): the eave
+        # line moved in to just inside the wall line, clipped by the footprint
+        walls = unary_union([Polygon(r) for r in house["footprint"]])
+        shift = -out * (overhang + 0.05)
+        seg = walls.intersection(LineString([(a + shift)[:2], (b + shift)[:2]]))
+        s = [float(np.dot(np.array(c) - a[:2], along[:2])) for g in getattr(seg, "geoms", [seg])
+             if not g.is_empty for c in g.coords]
+        if not s:
+            return
+        s0, s1 = min(s), max(s)
+        ends = [a + along * (s0 + 0.25)] + ([a + along * (s1 - 0.25)] if s1 - s0 > 10.0 else [])
     for j, p in enumerate(ends):
         outlet = p + out * (GUTTER_W / 2)
         wall = p - out * (overhang - 0.06)
@@ -386,7 +402,37 @@ def build_downspouts(k, coll, mat, a, b, along, out, bottom_z, overhang, house):
 def build_walls(house, coll, mats, rng):
     sp = house["spec"]
     fh = sp["materials"]["foundation_height_m"]
-    plate = house["heights"]["plate_m"]
+    wings = {w["id"]: w for w in sp["wings"]}
+    multi = len(wings) > 1
+    rects = {w["id"]: Polygon(r) for w, r in zip(sp["wings"], house["footprint"])}
+
+    def exposed(w):
+        """Stretches [s0, s1] (m along the wall from its first corner) not inside another wing: an L / T wall runs on
+        inside the other wing, and nothing is placed there."""
+        P = np.asarray(w["polygon"], float)
+        Lw = float(np.linalg.norm(P[1] - P[0]))
+        if not multi:
+            return [(0.0, Lw)]
+        others = unary_union([r for k, r in rects.items() if k != w["id"].split(":")[0]]).buffer(0.05)
+        rest = LineString([P[0][:2], P[1][:2]]).difference(others)
+        d = (P[1] - P[0])[:2] / Lw
+        out = []
+        for g in getattr(rest, "geoms", [rest]):
+            if g.is_empty or g.length < 1e-6:
+                continue
+            t = [float(np.dot(np.array(c) - P[0][:2], d)) for c in g.coords]
+            out.append((min(t), max(t)))
+        return out
+
+    def inside(spans, lo, hi):
+        return any(s0 - 1e-9 <= lo and hi <= s1 + 1e-9 for s0, s1 in spans)
+
+    spans_of = {w["id"]: exposed(w) for w in house["walls"]}
+    fronts = [w for w in house["walls"] if float(np.dot([math.sin(math.radians(w["bearing"])),
+                                                          math.cos(math.radians(w["bearing"]))],
+                                                         house["front_dir"])) > 0.7]
+    # one front door, on the front wall with the longest open stretch
+    front_door_wall = max(fronts, key=lambda w: sum(b - a for a, b in spans_of[w["id"]]))["id"] if fronts else None
     for w in house["walls"]:
         P = np.asarray(w["polygon"], float)
         _obj(f"Wall {w['id']}", P, [list(range(len(P)))], coll, [mats["siding"]])
@@ -395,17 +441,21 @@ def build_walls(house, coll, mats, rng):
         a0, a1 = P[0], P[1]
         along = a1 - a0; Lw = np.linalg.norm(along); along /= Lw
         is_front = float(np.dot(n[:2], house["front_dir"])) > 0.7
-        storeys = sp["storeys"]
-        floors = [fh + 0.0] + ([fh + 3.0] if storeys == 2 else [])
-        gable = len(P) > 4
+        wid, side = w["id"].split(":")
+        wing = wings[wid]
+        plate = wing["eave_height"]                      # this wing's own wall plate (a garage wing is one storey)
+        floors = [fh + 0.0] + ([fh + 3.0] if plate - fh >= 5.0 else [])
+        gable = wing["type"] == "gable" and side in ("+u", "-u")   # gable end wall (hip walls stop at the plate)
+        spans = spans_of[w["id"]]
         nwin = max(1, int(Lw // (3.6 if not gable else 4.5)))
         slots = [(i + 0.5) / nwin for i in range(nwin)]
         door_slot = None
-        if is_front:
-            door_slot = int(rng.integers(len(slots)))
+        if is_front and w["id"] == front_door_wall:
+            ok = [i for i, sl in enumerate(slots) if inside(spans, sl * Lw - 0.8, sl * Lw + 0.8)] or list(range(nwin))
+            door_slot = ok[int(rng.integers(len(ok)))]
         for fi, fz in enumerate(floors):
-            for si, s in enumerate(slots):
-                u = s * Lw + rng.uniform(-0.3, 0.3)
+            for si, sl in enumerate(slots):
+                u = sl * Lw + rng.uniform(-0.3, 0.3)
                 if fi == 0 and si == door_slot:
                     build_opening(f"Front door {w['id']}", coll, mats, a0, along, n, u, fz, 0.91, 2.03, door=True)
                     continue
@@ -415,11 +465,14 @@ def build_walls(house, coll, mats, rng):
                     continue
                 if u - ww / 2 < 0.5 or u + ww / 2 > Lw - 0.5:
                     continue
+                if not inside(spans, u - ww / 2 - 0.3, u + ww / 2 + 0.3):
+                    continue
                 build_opening(f"Window {w['id']} {fi}.{si}", coll, mats, a0, along, n, u, sill, ww, wh)
         if gable:
             apex = P[np.argmax(P[:, 2])]
             u = float(np.dot(apex - a0, along))
-            build_opening(f"Gable vent {w['id']}", coll, mats, a0, along, n, u, apex[2] - 1.4, 0.6, 0.6, vent=True)
+            if inside(spans, u - 0.6, u + 0.6):
+                build_opening(f"Gable vent {w['id']}", coll, mats, a0, along, n, u, apex[2] - 1.4, 0.6, 0.6, vent=True)
 
 
 def build_opening(name, coll, mats, a0, along, n, u, z0, w, h, door=False, vent=False):
@@ -476,20 +529,38 @@ def build_site(house, coll, mats, rng):
     fd = np.array(house["front_dir"] + [0.0])
     az = math.radians(w["azimuth"])
     u = np.array([math.sin(az), math.cos(az), 0.0])
-    yard = w["width"] / 2 + w["eave_overhang"] + float(rng.uniform(7.0, 11.0))
+    multi = len(sp["wings"]) > 1
+    if not multi:
+        roof_front = w["width"] / 2 + w["eave_overhang"]
+    else:
+        from .geometry import front_extent
+        roof_front = front_extent(sp["wings"], (w["cx"], w["cy"]), fd)
+    yard = roof_front + float(rng.uniform(7.0, 11.0))
     street_c = fd * (yard + 1.5 + 4.5)
     _box("Street", coll, mats["asphalt"], street_c + np.array([0, 0, 0.0015]), u, fd, (240.0, 9.0, 0.003))
     _box("Sidewalk", coll, mats["concrete"], fd * (yard + 0.75) + np.array([0, 0, 0.0025]), u, fd, (240.0, 1.5, 0.005))
+    walls = unary_union([Polygon(r) for r in house["footprint"]]) if multi else None
+
+    def wall_front(off):
+        """Distance along the front direction at which a path at lateral offset ``off`` leaves the house."""
+        if not multi:
+            return w["width"] / 2
+        line = LineString([(u * off - fd * 100.0)[:2], (u * off + fd * 100.0)[:2]])
+        hit = walls.intersection(line)
+        ts = [float(np.dot(c, fd[:2])) for g in getattr(hit, "geoms", [hit]) if not g.is_empty for c in g.coords]
+        return max(ts) if ts else w["width"] / 2
     side = float(rng.choice([-1.0, 1.0]))
     dw_u = side * (w["length"] / 2 - 3.2)
-    start = fd * (w["width"] / 2) + u * dw_u
-    depth = yard - w["width"] / 2
+    t0 = wall_front(dw_u)
+    start = fd * t0 + u * dw_u
+    depth = yard - t0
     _box("Driveway", coll, mats["concrete"], start + fd * depth / 2 + np.array([0, 0, 0.002]), u, fd,
          (5.5, depth, 0.004))
     walk_u = -side * w["length"] / 6
-    s2 = fd * (w["width"] / 2) + u * walk_u
-    _box("Front walk", coll, mats["concrete"], s2 + fd * depth / 2 + np.array([0, 0, 0.0022]), u, fd,
-         (1.1, depth, 0.0044))
+    t1 = wall_front(walk_u)
+    s2 = fd * t1 + u * walk_u
+    _box("Front walk", coll, mats["concrete"], s2 + fd * (yard - t1) / 2 + np.array([0, 0, 0.0022]), u, fd,
+         (1.1, yard - t1, 0.0044))
 
 
 def setup_world(house):
@@ -522,43 +593,38 @@ def setup_world(house):
     sun.rotation_euler = (-to_sun).to_track_quat("-Z", "Y").to_euler()
 
 
+def load_profile():
+    """The RTX PRO 6000 render profile, imported by path from property-model-pipeline (one copy, no duplicate)."""
+    import importlib.util
+    import os
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "property-model-pipeline", "scripts",
+                        "blender", "render_rtx6000.py")
+    spec = importlib.util.spec_from_file_location("render_rtx6000", os.path.normpath(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def setup_render(samples=64, device="auto", seed=0):
+    """Render profile for the rig photos: render_rtx6000.py's DATASET tier (these are photogrammetry / training
+    views: the caller's size and samples are kept; OptiX, adaptive sampling, OIDN on the GPU, AgX, 16-bit RGBA raw
+    PNG). device 'gpu' is OptiX only and exits 4 with no OptiX GPU; 'cpu' and 'auto' without a GPU are PREVIEWS
+    (the CPU rehearsal switch). Returns 'OPTIX' or 'CPU' (preview)."""
     sc = bpy.context.scene
-    sc.render.engine = "CYCLES"
+    prof = load_profile()
     sc.cycles.samples = samples
     sc.cycles.seed = seed
-    sc.cycles.use_denoising = True
-    try:
-        sc.cycles.denoiser = "OPENIMAGEDENOISE"
-    except Exception:
-        pass
     sc.cycles.max_bounces = 6
-    sc.render.image_settings.file_format = "PNG"
-    sc.render.image_settings.color_depth = "8"
-    try:
-        sc.view_settings.view_transform = "AgX"
-        sc.view_settings.look = "None"
-    except Exception:
-        pass
-    used = "CPU"
-    if device in ("auto", "gpu"):
-        prefs = bpy.context.preferences.addons["cycles"].preferences
-        for dt in ("OPTIX", "CUDA", "HIP", "METAL", "ONEAPI"):
-            try:
-                prefs.compute_device_type = dt
-                prefs.get_devices()
-                devs = [d for d in prefs.devices if d.type == dt]
-                if devs:
-                    for d in prefs.devices:
-                        d.use = d.type == dt
-                    sc.cycles.device = "GPU"
-                    used = dt
-                    break
-            except Exception:
-                continue
-    if used == "CPU":
+    sc.view_settings.view_transform = "AgX"
+    prof.apply_profile(bpy, sc, tier="dataset", samples=samples, set_output=False, allow_cpu=device != "gpu")
+    rb = prof.readback(bpy, sc)
+    if device == "cpu" or not rb["gpu_devices_active"]:
         sc.cycles.device = "CPU"
-    return used
+        return "CPU"
+    bad = prof.verify(rb, tier="dataset", samples=None)
+    if bad:
+        raise SystemExit("render profile did not read back: " + "; ".join(bad))
+    return "OPTIX"
 
 
 def build(house: dict, key: dict, blend_path: str | None = None) -> dict:
