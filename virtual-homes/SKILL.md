@@ -9,6 +9,10 @@ Each house is rebuilt exactly from one integer seed. The answer key is computed 
 geometry by an independent module and must agree with the roof builder's own numbers before it is written; the
 Blender roof mesh is re-measured in Blender and must equal the key (float32, ~1e-8 relative).
 
+The house spec, exact geometry and answer key (`vhomes.spec`, `vhomes.geometry`, `vhomes.answer_key`) live in the
+roof-reports repository (`virtual-homes/` there), checked out next to this one or named by `ROOF_REPORTS`; this
+folder keeps the Blender side (camera rigs, scene, renders, lens effects) and `vhomes/__init__.py` joins the two.
+
 ## Run
 
 ```bash

@@ -4,6 +4,13 @@ DeYoung technologies Blender skills
 Public Claude Code skills for building models in Blender: measured house models from public data, synthetic test
 houses with an exact answer key, and an explainer-figure skill. Each skill is a folder with a `SKILL.md`.
 
+**Measurement lives in roof-reports.** Since 2026-12-19 the measurement code (LiDAR, drip edges, the parametric roof
+builder, the robust fit, gates, the report and diagrams; `pm.py` and `propmodel/`), the `virtual-homes` answer key
+and the measurement references are in the private `carson14dy/roof-reports` repository, moved with their history.
+This repository builds, details, renders and packages the measured model, and needs roof-reports checked out next
+to it (`parent/Blender-Suite`, `parent/roof-reports`) or named by `ROOF_REPORTS`: `propmodel/__init__.py` and
+`vhomes/__init__.py` here point those packages there.
+
 | Folder | Skill | What it does |
 |---|---|---|
 | [`property-model-pipeline/`](property-model-pipeline/SKILL.md) | `property-model-pipeline` | Address to a measured Blender model and a roof/siding report with ±1σ on every number. Fuses USGS 3DEP LiDAR, public aerial imagery, city and county GIS footprints and parcels, inspection photos and past reports in one robust least-squares fit, and flags conflicting sources. Also: the demo fast path, roof diagrams, Cycles renders, the GPU render job and studio packaging. |
@@ -47,10 +54,11 @@ mkdir -p ~/.claude/skills
 cp -R blender-suite/property-model-pipeline blender-suite/virtual-homes blender-suite/.claude/skills/anatomy ~/.claude/skills/
 ```
 
-Keep `property-model-pipeline` and `virtual-homes` side by side under one parent folder: `virtual-homes` imports the
-roof builder from `../property-model-pipeline`, and `property-model-pipeline/scripts/gpu/grut_env.sh` finds
+Keep `property-model-pipeline` and `virtual-homes` side by side under one parent folder, with the roof-reports
+checkout next to this repository: both import their measurement half from it, and `property-model-pipeline/scripts/gpu/grut_env.sh` finds
 `../virtual-homes/gpu/grut_install.sh` the same way. The commands in both `SKILL.md` files are written from the
-repository root (`python3 property-model-pipeline/scripts/pm.py ...`); from a user-level install, run them from
+repository root (`python3 ../roof-reports/roof-reports/scripts/pm.py ...` for the measurement steps); from a
+user-level install, run them from
 `~/.claude/skills/` or with full paths.
 
 ## Requirements
