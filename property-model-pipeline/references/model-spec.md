@@ -58,6 +58,11 @@ slope continued by a `roof_only` patch) without double counting or fake seam edg
   (`pm.py suggest` fills it from the LiDAR ground fit; refine from class-2 points near the walls).
 * `openings` = doors/windows per facade (compass of the outward normal) for net siding area.
 * `ties` = groups of parameters forced equal; overlapping groups are merged.
+* `abut` = pairs `[lower, taller]`: the lower wing's wall side facing the taller wing stands on that wing's wall
+  face (signed distance 0 ± 3 cm). Use it for a garage or porch against a taller wall: that end sits under the taller
+  roof's overhang, so no LiDAR return and no footprint edge observes it, and without the tie the fit keeps whatever
+  gap the spec started with (the wall flashing then turns into a rake). `pm.py fit` warns and gate G3.abut stops
+  when a lower wing ends 0.02-1.5 m short of a taller wall without one.
 * Model datum: z = 0 is the LiDAR ground elevation at the site origin (a level datum, stored in
   `site.json → datum_m`). `pm.py obs JOB import-geo` converts lon/lat + absolute-elevation
   observations (e.g. a city 3D wireframe) into this frame.

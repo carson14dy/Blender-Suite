@@ -474,6 +474,13 @@ def g3_fit(job):
                       f"{100 * of:.1f} % of the roof returns lie outside the model roof"
                       + (" (drip edges inside the LiDAR roof: the edges stage measures them)" if of > LIMITS["outside_frac"] else ""),
                       value=of, limit="<= 5 %", stage="fit"))
+    gaps = fit.get("abut_gaps") or []
+    G.append(gate("G3.abut", STOP if gaps else PASS,
+                  ("a lower wing stops short of a taller wall where nothing observes its end: "
+                   + "; ".join(f"{g['wing']} {g['gap_m']:.2f} m from {g['to']}" for g in gaps)
+                   + ' - add spec "abut" [[lower, taller]] if it stands against the wall, or override if the gap is real')
+                  if gaps else "no wing ends floating near a taller wall", value=gaps, limit="none", stage="fit",
+                  overridable=True))
     conf = [r for r in fit.get("residuals", []) if r.get("flag") == "CONFLICT"]
     G.append(gate("G3.conflict", STOP if conf else PASS,
                   ("CONFLICT: " + "; ".join(f"{r['source']} ({r['target']})" for r in conf) + " - explain each in the report or fix the spec")

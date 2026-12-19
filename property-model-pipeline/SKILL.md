@@ -57,7 +57,8 @@ Gates that STOP a run (fix the cause, never hand-edit a number):
 * G1p / G8: any owner, taxpayer or contractor field in a saved or packaged file (hard);
 * G2: no city footprint at the address, LiDAR under 2 pts/m2, or a city-to-LiDAR shift above 1.5 m (wrong
   building or datum);
-* G3: roof_z RMS above 0.10 m, a CONFLICT row, or an unassigned LiDAR plane of 8 m2 or more (time box: 3 fits);
+* G3: roof_z RMS above 0.10 m, a CONFLICT row, an unassigned LiDAR plane of 8 m2 or more, or a lower wing ending
+  short of a taller wall without a spec `abut` (time box: 3 fits);
 * G4: drip edges not measured, an overhang above 2.5 m, or sigma = 0 on the area or an edge total (hard);
 * G6-G8: Blender mesh area off the report by > 0.5 %, diagram totals off the report, a studio file over
   15 MB, a failed strict-CSP smoke test, studio squares more than 1 % off the report.
@@ -92,6 +93,7 @@ Wing-design hints (from the plane list `pm.py lidar` prints and the overview):
 * Two big planes facing opposite directions → gable; four → hip; pitch breaks → gambrel/mansard.
 * Different ridge heights or pitches → separate wings. A lower garage/porch is its own wing.
 * Cross gables: give the projecting wing enough `length` that its ridge dies into the main roof.
+* A lower wing against a taller wall (garage, porch): add `"abut": [["G", "M"]]`. Nothing observes that end.
 * Same plate height & pitch everywhere → `ties` (e.g. `[["M.pitch","G.pitch"]]`) to share evidence.
 * Free only what evidence can determine; give everything else a prior (e.g. overhang 0.45 ± 0.15 m).
 * Split-level / lopsided gable (equal pitch, plates at different heights): one wing with

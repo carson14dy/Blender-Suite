@@ -129,3 +129,34 @@ def test_disabled_observations_are_ignored():
     assert on["params"]["M.length"]["value"] == pytest.approx(12.0, abs=0.05)
     assert off["params"]["M.length"]["value"] == pytest.approx(10.0, abs=0.01)
     assert [r["source"] for r in off["residuals"]] == ["tape"]
+
+
+def _sparse_errors(density, seeds=range(12)):
+    """Measured minus true drip offset, and its sigma, for every edge over several sparse LiDAR draws."""
+    h0 = FX.house()
+    truth = {"eave": 1.3 - 0.45, "rake": 0.6 - 0.30}
+    prior = dict(h0["truth"], eave_overhang=0.45, rake_overhang=0.30)
+    mj = to_mesh_json(build([Wing.from_dict(prior)]))
+    err, sig = [], []
+    for s in seeds:
+        h = FX.house()
+        h["lidar"] = dict(h["lidar"], roof_density=density, seed=100 + s)
+        for r in E.drip_edges(mj, _points_model_frame(h))["edges"]:
+            if r["status"] == "measured":
+                err.append(r["offset_m"] - truth[r["kind"]])
+                sig.append(r["sigma_m"])
+    return np.array(err), np.array(sig)
+
+
+def test_sparse_drip_edges_are_unbiased_with_honest_sigma():
+    """QL2-like 2 pts/m2: the per-station gap test kept outward-reading stations only (mean +13 cm here), and sigma
+    from a few overlapping stations was 2-4x too small (62 % within 3 sigma). Now: the mean error is under 8 cm and
+    under a third of the quoted sigma, and >= 90 % of edges are within 3 sigma. (About +4 cm remains at 2 pts/m2
+    with every rejection test off; it shrinks with density and is not explained yet.)"""
+    err, sig = _sparse_errors(2.0)
+    assert len(err) >= 40
+    assert abs(err.mean()) < 0.08, err.mean()
+    assert abs(err.mean()) < np.median(sig) / 3, (err.mean(), np.median(sig))
+    assert np.mean(np.abs(err / sig) <= 3.0) >= 0.90, np.round(err / sig, 1)
+    err8, sig8 = _sparse_errors(8.0)
+    assert abs(err8.mean()) < 0.03 and np.mean(np.abs(err8 / sig8) <= 3.0) >= 0.90

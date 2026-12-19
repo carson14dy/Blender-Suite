@@ -835,6 +835,11 @@ def cmd_fit(a):
         res["sigma_free"] = names
         res["params_sigma_free"] = rs.get("params", {})
         print(f"sigma: max of the main fit ({len(res['free'])} free) and the reduced set ({len(names)} free: {', '.join(names)})")
+    tied = {tuple(x) for x in (fit_spec.get("abut") or [])}
+    res["abut_gaps"] = [g for g in fusion.abut_gaps(res["wings"]) if (g["wing"], g["to"]) not in tied]
+    for g in res["abut_gaps"]:
+        print(f"WARNING: wing {g['wing']} stops {g['gap_m']:.2f} m short of wing {g['to']}'s wall. Nothing observes that "
+              f"end; if it stands against the wall, add \"abut\": [[\"{g['wing']}\", \"{g['to']}\"]] to spec.json")
     save(a.project, "fit.json", res)
     fitted = dict(spec)
     fitted["wings"] = res["wings"]

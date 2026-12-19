@@ -45,6 +45,7 @@ from typing import Dict, List
 
 import numpy as np
 from shapely.geometry import Polygon, Point, LineString
+from shapely.ops import unary_union
 
 from . import units as U
 from .roofgeom import Wing, plane_azimuth
@@ -318,7 +319,6 @@ class Predictor:
                     # roof points the model does not cover: penalise by distance to the model outline
                     # (continuous, so the model cannot shrink away from evidence for free)
                     import shapely
-                    from shapely.ops import unary_union
                     outline = unary_union([w.roof_outline() for w in wings])
                     d = shapely.distance(outline, shapely.points(pts[out, :2]))
                     r[out] = d / float(o.raw.get("outside_sigma", 0.5))
@@ -331,7 +331,15 @@ class Predictor:
                 sh = o.raw.get("shift")
                 if sh:
                     samp = samp + np.array([nuis.get(f"shift.{sh}.dx", 0.0), nuis.get(f"shift.{sh}.dy", 0.0)])
-                geom = model.roof_outline() if o.raw.get("which", "roof_outline") == "roof_outline" else model.footprint()
+                which = o.raw.get("which", "roof_outline")
+                ids = o.raw.get("wings") if which == "roof_outline" else None
+                own_w = [w for w in wings if w.id in ids] if ids else []
+                if own_w:
+                    # a measured drip edge belongs to its own wing: where a lower wing tucks under it, that eave
+                    # line is no longer on the union outline, and matching it there pushes the lower wing away
+                    geom = unary_union([w.roof_outline() for w in own_w])
+                else:
+                    geom = model.roof_outline() if which == "roof_outline" else model.footprint()
                 b = geom.boundary
                 r = []
                 for x, y in samp:
@@ -350,6 +358,10 @@ class Predictor:
     # scalar predictions -------------------------------------------------------
     def predict_scalar(self, o, wings):
         t = o.target
+        if t.startswith("abut."):
+            _, a, b = t.split(".")
+            byid = {w.id: w for w in wings}
+            return abut_distance(byid[a], byid[b])
         if t in ("pitch@", "azimuth@", "z@"):
             model = self._model(wings)
             x, y = o.raw["xy"]
@@ -388,6 +400,44 @@ class Predictor:
         return self._cur[2]
 
 
+def _as_wing(w):
+    return w if isinstance(w, Wing) else Wing.from_dict(w)
+
+
+def abut_distance(a, b):
+    """Signed distance (m) from the side of wing ``a``'s wall rectangle that faces wing ``b`` to ``b``'s walls:
+    + a gap, - ``a`` runs into ``b``. Side = the wall midpoint with the smallest signed distance."""
+    a, b = _as_wing(a), _as_wing(b)
+    poly = b.wall_polygon()
+    L, W = a.length / 2, a.width / 2
+    best = math.inf
+    for uu, vv in ((L, 0.0), (-L, 0.0), (0.0, W), (0.0, -W)):
+        p = Point(*a.to_world([uu], [vv])[0])
+        d = poly.exterior.distance(p)
+        best = min(best, -d if poly.contains(p) else d)
+    return float(best)
+
+
+def abut_gaps(wings, max_gap=1.5, min_gap=0.02):
+    """Pairs where the lower wing stops short of a taller wing's wall by ``min_gap``..``max_gap`` m. Under the taller
+    roof's overhang that end is seldom observed (no LiDAR, no footprint edge), so the fit keeps whatever gap the spec
+    started with and a wall flashing line turns into a rake: tie it with spec ``abut`` [[lower, taller]]."""
+    ws = [_as_wing(w) for w in wings]
+    out = []
+    for a in ws:
+        for b in ws:
+            if a is b or a.eave_height + a.base_z > b.eave_height + b.base_z:
+                continue
+            if a.eave_height + a.base_z == b.eave_height + b.base_z and a.length * a.width >= b.length * b.width:
+                continue
+            if a.wall_polygon().intersection(b.wall_polygon()).area > 0.05:
+                continue                      # the walls already run into each other (an L or T): nothing stops short
+            g = abut_distance(a, b)
+            if min_gap < g < max_gap:
+                out.append({"wing": a.id, "to": b.id, "gap_m": round(g, 3)})
+    return out
+
+
 def _surface(wings, xy):
     zs = np.stack([w.surface_z(xy) for w in wings])
     with np.errstate(all="ignore"):
@@ -409,7 +459,10 @@ def _huber_w(r, k=HUBER_K):
 def _fit_once(spec: dict, observations: List[dict], max_iter=40, robust=True, verbose=False, mc_samples=48):
     """Fit wing parameters. ``spec`` = {"wings": [...], "free": [...], "ties": [...],
     "priors": {name: {"value": v, "sigma": s}}, "nuisance": [...]}."""
-    obs = prepare(active(observations))
+    # spec "abut": [[lower, taller], ...]: the lower wing's end stands on the taller wing's wall face (3 cm)
+    abut = [{"target": f"abut.{a}.{b}", "value": 0.0, "sigma": 0.03, "source": f"spec abut {a}->{b}", "kind": "spec"}
+            for a, b in (spec.get("abut") or [])]
+    obs = prepare(active(list(observations) + abut))
     nuis_names = list(spec.get("nuisance", []))
     for o in obs:
         if o.target == "outline" and o.raw.get("shift"):
@@ -444,7 +497,14 @@ def _fit_once(spec: dict, observations: List[dict], max_iter=40, robust=True, ve
     n = len(x)
     lam = 1e-3
     r, own = full_res(x)
-    w = _huber_w(r) if robust else np.ones_like(r)
+    # spec constraints (abut) are assertions about the house, not evidence: never down-weighted as outliers,
+    # or a lower wing that starts 1 m off the wall stays there
+    hard = np.isin(own, [k for k, o in enumerate(obs) if o.raw.get("kind") == "spec"])
+
+    def weights(rr):
+        return np.where(hard, 1.0, _huber_w(rr)) if robust else np.ones_like(rr)
+
+    w = weights(r)
     cost = float(np.sum(w * r * r))
     history = [cost]
     J = np.zeros((len(r), n))
@@ -470,7 +530,7 @@ def _fit_once(spec: dict, observations: List[dict], max_iter=40, robust=True, ve
                 continue
             xn = ps.clamp(x + dx)
             rn, _ = full_res(xn)
-            wn = _huber_w(rn) if robust else np.ones_like(rn)
+            wn = weights(rn)
             cn = float(np.sum(wn * rn * rn))
             if cn < cost:
                 x, r, w = xn, rn, wn
@@ -578,7 +638,8 @@ def fit(spec: dict, observations: List[dict], max_iter=40, robust=True, verbose=
     res = _fit_once(spec, use, max_iter, robust, verbose)
     while snoop and len(excluded) < max_excluded:
         worst, wr = None, snoop_threshold
-        for i, r in enumerate(res["residuals"]):
+        # rows past len(use) are spec constraints _fit_once adds (abut): never excluded
+        for i, r in enumerate(res["residuals"][:len(use)]):
             if "residual_sigma" in r and abs(r["residual_sigma"]) > wr:
                 worst, wr = i, abs(r["residual_sigma"])
         if worst is None:

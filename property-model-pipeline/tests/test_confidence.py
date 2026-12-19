@@ -128,3 +128,13 @@ def test_g2_hillside_gate_fires_on_a_steep_lot(tmp_path):
         gg = {x["id"]: x for x in g}
         assert gg["G2.flight"]["status"] == C.WARN            # late-May flight: leaf-on
         assert gg["G2.density"]["status"] == C.PASS
+
+
+def test_g3_stops_on_a_wing_end_floating_near_a_taller_wall(tmp_path):
+    """fit.json abut_gaps (pm.py fit fills it from fusion.abut_gaps) stop G3, overridably; none passes."""
+    for gaps, want in (([{"wing": "G", "to": "M", "gap_m": 0.74}], C.STOP), ([], C.PASS)):
+        (tmp_path / "fit.json").write_text(json.dumps({"residuals": [], "abut_gaps": gaps}))
+        g = {x["id"]: x for x in C.g3_fit(str(tmp_path))}
+        assert g["G3.abut"]["status"] == want
+        if gaps:
+            assert g["G3.abut"]["overridable"] and "G 0.74 m from M" in g["G3.abut"]["message"]

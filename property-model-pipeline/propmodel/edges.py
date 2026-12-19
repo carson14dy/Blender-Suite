@@ -14,11 +14,17 @@ beyond it), in the edge frame s (along the edge) / v (outward normal, + = away f
   facet) are a uniform sample of [a0, edge], so the edge estimate is a0 + (v_max - a0) (n + 1) / n
   (the unbiased endpoint of a uniform sample: the outermost return lies about one point spacing
   inside the drip edge, more on sparse data);
-* a station counts only if returns are seen within ``gap_band`` m beyond its outermost roof return (ground,
-  wall, gutter): an empty band there is missing data (occlusion), not the end of the roof; stations with
-  canopy over the plane at the edge are skipped too;
+* missing data (a dark roof patch, an occlusion) shows as an outermost return far inside the edge: a provisional
+  robust line through all stations gives the edge, and a station is dropped when its gap to that line is
+  implausible for its return count (P = (1 - gap / depth)^n < ``gap_p``) or when nothing (ground, wall, gutter) is
+  seen within ``gap_band`` m beyond that provisional edge (a whole edge hidden by a tree). Both tests are taken
+  from the provisional edge, not from the station's own outermost return: a "returns within 1 m beyond the
+  outermost return" test kept the stations that read outward and biased sparse edges outward by about 0.1 m.
+  Stations with canopy over the plane at the edge are skipped too;
 * a robust line e(s) = e0 + e1 (s - L/2) through the station estimates gives the edge offset e0
-  (+ = the LiDAR roof reaches beyond the model edge) and sigma from the station scatter;
+  (+ = the LiDAR roof reaches beyond the model edge); sigma is the larger of the station scatter and the
+  estimator's own variance, depth^2 / (n (n + 2)) per station, over the independent stations (a few
+  overlapping stations alone understate it 2-4x on sparse data);
 * wall line (optional evidence): returns on a vertical face under the overhang (between grade + 0.5 m
   and 0.35 m under the drip) cluster at one v; their median is the wall position, and
   drip - wall is a measured overhang.
@@ -95,7 +101,7 @@ def _robust_line(s, e, iters=5, k=1.5):
 
 def drip_edges(model, pts, min_len=1.0, step=0.5, strip=1.0, band_in=2.0, band_out=2.5, plane_tol=0.25,
                end_skip=0.5, min_points=4, min_stations=3, max_slope=0.12, sigma_floor=0.02,
-               wall_faces=True, wall_min_points=8, gap_band=1.0):
+               wall_faces=True, wall_min_points=8, gap_band=1.0, gap_p=0.01):
     """Per-edge drip-edge (and wall-line) measurement. ``model``: model.json dict; ``pts``: (N, >= 3)
     returns as x, y, z in the model frame and datum (z above model z = 0). See the module docstring."""
     pts = np.asarray(pts, float)
@@ -157,13 +163,22 @@ def drip_edges(model, pts, min_len=1.0, step=0.5, strip=1.0, band_in=2.0, band_o
                 canopy += 1
                 continue
             vmax, n = float(V[m].max()), int(m.sum())
-            # something must be seen just beyond the outermost roof return (ground, wall, gutter, canopy):
-            # an empty band is missing data (occlusion, a dark roof), not the end of the roof
-            beyond = (np.abs(S - sk) < strip / 2) & (V > vmax + 0.05) & (V < vmax + gap_band)
-            if beyond.sum() < 2:
-                gaps += 1
-                continue
             stations.append((float(sk), a0 + (vmax - a0) * (n + 1) / n, vmax, n))
+        if len(stations) >= min_stations:
+            # missing data (dark patch, occlusion): the outermost return lies implausibly far inside the edge
+            st = np.array(stations)
+            p0, p1, _ = _robust_line(st[:, 0] - L / 2, st[:, 1])
+            e_hat = p0 + p1 * (st[:, 0] - L / 2)
+            gap = np.clip(e_hat - st[:, 2], 0.0, None)
+            frac = np.clip(1.0 - gap / np.maximum(e_hat - a0, 1e-6), 0.0, 1.0)
+            ok = frac ** st[:, 3] >= gap_p
+            # something must be seen just beyond the provisional edge (ground, wall, gutter): a whole edge hidden
+            # by a tree stops every station at the same false edge, with nothing beyond it
+            for i, (sk, eh) in enumerate(zip(st[:, 0], e_hat)):
+                beyond = ~on & (np.abs(S - sk) < strip / 2) & (V > eh + 0.05) & (V < eh + gap_band)
+                ok[i] &= beyond.sum() >= 2
+            gaps = int((~ok).sum())
+            stations = [t for t, k in zip(stations, ok) if k]
         row["stations"] = len(stations)
         row["canopy_stations"] = canopy
         row["gap_stations"] = gaps
@@ -178,7 +193,8 @@ def drip_edges(model, pts, min_len=1.0, step=0.5, strip=1.0, band_in=2.0, band_o
             c1 = 0.0
             c0 = float(np.median(st[:, 1]))
         k_eff = max(1.0, len(st) * step / strip)
-        sig = max(sigma_floor, scale / math.sqrt(k_eff))
+        var_est = (st[:, 1] - a0) ** 2 / (st[:, 3] * (st[:, 3] + 2))      # endpoint estimator variance per station
+        sig = max(sigma_floor, scale / math.sqrt(k_eff), math.sqrt(float(np.mean(var_est)) / k_eff))
         e_a, e_b = c0 + c1 * (0 - L / 2), c0 + c1 * (L - L / 2)
         A_, B_ = a + nrm * e_a, b + nrm * e_b
         row.update(status="measured", offset_m=round(c0, 3), rotation_m_per_m=round(c1, 4), sigma_m=round(sig, 3),
@@ -282,7 +298,7 @@ def edge_observations(result, sigma_floor=0.05, inflate=1.5, source="auto:edges"
         obs.append({"target": "outline", "which": "roof_outline", "segments": [r["drip_segment"]],
                     "sigma": round(max(sigma_floor, inflate * float(r["sigma_m"])), 3),
                     "source": f"{source} LiDAR drip {r['facet']} {r['kind']} e{r['index']}", "kind": "lidar_drip",
-                    "offset_m": r["offset_m"], "stations": r["stations"]})
+                    "offset_m": r["offset_m"], "stations": r["stations"], "wings": list(r.get("wings") or [])})
     return obs
 
 

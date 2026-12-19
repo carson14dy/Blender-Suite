@@ -257,7 +257,7 @@ $PM resid $J                   # per-plane residuals -> data/resid.json, resid.p
 * `suggest` gets hip-vs-gable wrong on cross-gable houses: do not trust it. Typical edits: gable plus cross
   gable, lopsided gables (`eave_height_b`, `eave_overhang_b`), porch roofs (`roof_only: true`).
 * Iterate until G3 passes: roof_z RMS <= 0.10 m, no CONFLICT row, every accepted LiDAR plane of 8 m2 or more
-  assigned to a wing.
+  assigned to a wing, and every lower wing that stands against a taller wall tied with `abut` (G3.abut).
 * Time box: 3 fit iterations or 15 min. Not converged: fall back to one measured outline plus per-plane
   facets (the outline-walls path of the hillside job) and tell the client the report is about 30 min later.
 
@@ -421,6 +421,7 @@ confidence statement. Hard STOPs (privacy, sigma = 0, an address in the public r
 | G3.roof_rms | LiDAR roof_z RMS | <= 0.10 m | | above | only past the time box: "This roof is more complex than usual; the report will be about 30 minutes later." |
 | G3.planes | accepted planes >= 8 m2 assigned to a wing | all | | any unassigned | same |
 | G3.outside | plane returns outside the model | <= 5 % | above | | nothing |
+| G3.abut | a lower wing ending 0.02-1.5 m short of a taller wall, no spec `abut` | none | | any (overridable: a real gap) | nothing |
 | G3.conflict | observations > 3σ from the fit | none | | any | nothing until explained |
 | G4.edges | exterior edge length measured from returns | >= 70 % | below (trees): listed in the report | none measured | nothing |
 | G4.overhang | fitted overhang per wing | 0.15-1.6 m | outside 0.15-1.6 m | above 2.5 m | nothing |
